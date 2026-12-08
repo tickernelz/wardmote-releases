@@ -15,6 +15,7 @@ Usage:
   ./scripts/release-tag-gate.sh version-from-tag <tag>
   ./scripts/release-tag-gate.sh require-main-ancestor <sha>
   ./scripts/release-tag-gate.sh require-green-ci <repo> <sha>
+  ./scripts/release-tag-gate.sh require-local-ci <sha>
   ./scripts/release-tag-gate.sh resolve
 
 Guards that turn a pushed v* tag into a publishable release.
@@ -25,6 +26,8 @@ require-green-ci      Fails unless ci.yml completed successfully for the exact
                       commit. A queued or running workflow is polled until
                       RELEASE_CI_POLL_ATTEMPTS x RELEASE_CI_POLL_DELAY_SECONDS
                       elapses; a completed non-success fails immediately.
+require-local-ci      Fails unless ./scripts/local-ci.sh recorded a passing,
+                      clean release-mode proof for the exact commit and tree.
 resolve               Prints version, dry-run and auth as GITHUB_OUTPUT lines,
                       reading the tag on a push and the inputs on a dispatch.
 EOF
@@ -94,6 +97,13 @@ require_green_ci() {
   done
 }
 
+require_local_ci() {
+  local sha="$1"
+
+  "${REPO_ROOT}/scripts/local-ci.sh" --verify "$sha" ||
+    release_fail "no valid local CI proof for $sha; run ./scripts/local-ci.sh --mode release on that commit first."
+}
+
 resolve() {
   local event="${EVENT_NAME:-}" version dry_run auth
 
@@ -129,6 +139,10 @@ case "$command" in
   require-green-ci)
     [ $# -eq 2 ] || release_fail "require-green-ci requires a repository and a commit sha."
     require_green_ci "$1" "$2"
+    ;;
+  require-local-ci)
+    [ $# -eq 1 ] || release_fail "require-local-ci requires a commit sha."
+    require_local_ci "$1"
     ;;
   resolve)
     resolve

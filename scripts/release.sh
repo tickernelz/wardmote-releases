@@ -23,12 +23,13 @@ fi
 dry_run=false
 skip_build=false
 print_version_only=false
+obfuscate="${RELEASE_OBFUSCATE:-false}"
 version=""
 
 usage() {
   cat <<'EOF'
 Usage:
-  ./scripts/release.sh [--version YYYY.MDD.P] [--dry-run] [--skip-build] [--print-version]
+  ./scripts/release.sh [--version YYYY.MDD.P] [--dry-run] [--skip-build] [--print-version] [--obfuscate]
 
 Publishes every @tickernelz/wardmote package at one calendar version, in
 dependency order, under the "next" dist-tag, then moves "latest" onto that
@@ -49,6 +50,9 @@ Options:
   --dry-run        Preview every step, contacting npm only for read-only checks.
   --skip-build     Reuse the current workspace build output.
   --print-version  Print the resolved version and exit.
+  --obfuscate      Minify every published dist with esbuild, drop source maps,
+                   and run the low javascript-obfuscator preset on the server
+                   dist before packing. RELEASE_OBFUSCATE=true does the same.
 
 Auth:
   NODE_AUTH_TOKEN, when set, authenticates npm through a temporary userconfig.
@@ -69,6 +73,8 @@ while [ $# -gt 0 ]; do
     skip_build=true
   elif [ "$1" = "--print-version" ]; then
     print_version_only=true
+  elif [ "$1" = "--obfuscate" ]; then
+    obfuscate=true
   elif [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
     usage
     exit 0
@@ -358,6 +364,7 @@ if [ "$dry_run" = true ]; then
 else
   release_info "  Mode: publish"
 fi
+release_info "  Obfuscate: $obfuscate"
 
 trap cleanup_release_state EXIT
 PACK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/wardmote-release-tarballs.XXXXXX")"
@@ -412,6 +419,12 @@ release_info "==> Step 3/6: Building the publishable CLI bundle..."
 
 PACKAGE_INFO="$(list_public_package_info)"
 [ -n "$PACKAGE_INFO" ] || release_fail "no publishable packages were found."
+
+if [ "$obfuscate" = true ]; then
+  release_info ""
+  release_info "==> Step 3b/6: Minifying published dist output and obfuscating the server..."
+  node "${REPO_ROOT}/scripts/obfuscate-dist.mjs"
+fi
 
 CLI_PACKAGE_VERSION="$(node -e 'process.stdout.write(require(process.argv[1]).version)' "${CLI_DIR}/package.json")"
 if [ "$CLI_PACKAGE_VERSION" != "$version" ]; then

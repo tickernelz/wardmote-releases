@@ -23,6 +23,10 @@ Options:
 Environment:
   RELEASE_CI_POLL_ATTEMPTS  Checks before giving up on a running CI run
                             (default 1 here, so a running CI fails fast).
+  RELEASE_SKIP_CI_GATE      true skips both the remote and the local CI gate.
+
+A private repository has no CI runs to check, so the commit must instead carry
+a passing release-mode proof from ./scripts/local-ci.sh.
 EOF
 }
 
@@ -69,8 +73,11 @@ release_info "  Commit: $main_sha (${remote}/main)"
 release_info "  Tag: $tag"
 
 repo_private="$(gh repo view "$github_repo" --json isPrivate -q .isPrivate 2>/dev/null || echo false)"
-if [ "${RELEASE_SKIP_CI_GATE:-}" = "true" ] || [ "$repo_private" = "true" ]; then
-  release_info "  Skipping remote CI gate for private repository (local verification required)"
+if [ "${RELEASE_SKIP_CI_GATE:-}" = "true" ]; then
+  release_info "  Skipping every CI gate (RELEASE_SKIP_CI_GATE=true)"
+elif [ "$repo_private" = "true" ]; then
+  release_info "  Private repository: requiring a local CI proof instead of a remote CI run"
+  "${REPO_ROOT}/scripts/release-tag-gate.sh" require-local-ci "$main_sha"
 else
   RELEASE_CI_POLL_ATTEMPTS="${RELEASE_CI_POLL_ATTEMPTS:-1}" \
     "${REPO_ROOT}/scripts/release-tag-gate.sh" require-green-ci "$github_repo" "$main_sha"
