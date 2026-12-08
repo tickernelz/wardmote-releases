@@ -507,6 +507,24 @@ describeEmbeddedPostgres("model cooldown prober", () => {
     h.prober.stop();
   });
 
+  it("keeps a cooling model out of the chain OMP may switch to inside the run", async () => {
+    const target = await seed();
+    const h = harness(target.companyId, () => down);
+    await h.prober.start(h.deps);
+    await cool(target, h.now(), { selector: PRIMARY });
+    h.prober.arm(target.companyId, PRIMARY);
+
+    const first = await startModel(target.companyId, h.now());
+    expect(first.selection.start).toBe(BACKUP);
+    expect(first.selection.overlayChain).toEqual([LIVE]);
+
+    await cool(target, h.now(), { selector: LIVE });
+    const second = await startModel(target.companyId, h.now());
+    expect(second.selection.start).toBe(BACKUP);
+    expect(second.selection.overlayChain).toEqual([]);
+    h.prober.stop();
+  });
+
   it("pulls forward a retry that waited only for the released cooldown", async () => {
     const target = await seed();
     const h = harness(target.companyId, () => ok);

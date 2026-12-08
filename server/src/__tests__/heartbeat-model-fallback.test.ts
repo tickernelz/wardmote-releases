@@ -207,7 +207,7 @@ describeEmbeddedPostgres("per-agent fallback models", () => {
     const second = await runOnce(target);
     expect(second.run.status).toBe("succeeded");
     expect(second.seen.config.model).toBe(BACKUP);
-    expect(second.seen.config.fallbackModels).toEqual([PRIMARY, SECOND]);
+    expect(second.seen.config.fallbackModels).toEqual([SECOND]);
     expect(second.seen.config.modelEfforts).toEqual({ [BACKUP]: "low", [PRIMARY]: "high" });
     expect(second.seen.context.wardmoteModelFallback).toMatchObject({ primaryModel: PRIMARY, activeModel: BACKUP, reason: "rate_limit" });
     const startEvents = await db.select().from(heartbeatRunEvents).where(and(

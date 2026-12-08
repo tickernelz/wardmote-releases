@@ -18,6 +18,7 @@ const REFRESH_REUSED_RE = /\brefresh token (?:was )?(?:already used|reused|rotat
 const REFRESH_EXPIRED_RE = /\brefresh token (?:has )?expired\b/i;
 const REFRESH_INVALID_RE = /\brefresh token (?:is )?(?:invalid|revoked|invalidated)\b/i;
 const AGENT_START_POLICY_CHANGED_RE = /\bsystem prompt changed repeatedly during before_agent_start\b/i;
+const API_KEY_DISABLED_RE = /\b(api[_ -]?key[_ -]?disabled|api key is disabled)\b/i;
 const PROVIDER_REQUEST_REJECTED_RE = /\b4(?!29)\d\d\b[^\n]*\binvalid_request_error\b/i;
 const PROMPT_TOO_LONG_RE = /\b(?:prompt is too long|context_length_exceeded|maximum context length|exceeds? the (?:model's )?context window|input is too long for)\b/i;
 const CONCURRENCY_RE = /\b(?:concurrency limit|concurrent (?:requests?|connections?) limit|too many concurrent|gateway_concurrency_limit)\b/i;
@@ -136,6 +137,9 @@ export function classifyOmpFailure(input: {
   }
   if (TRANSIENT_RE.test(text)) {
     return { errorCode: "omp_transient_upstream", errorFamily: "transient_upstream", retryNotBefore: retryNotBefore(text) };
+  }
+  if (API_KEY_DISABLED_RE.test(text)) {
+    return { errorCode: "omp_provider_key_disabled", errorFamily: "transient_upstream", retryNotBefore: retryNotBefore(text) };
   }
   if (STREAM_INTERRUPTED_RE.test(text)) {
     return { errorCode: OMP_STREAM_INTERRUPTED_ERROR_CODE, errorFamily: "transient_upstream", retryNotBefore: null };

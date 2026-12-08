@@ -69,6 +69,15 @@ describe("classifyOmpFailure", () => {
     });
   });
 
+  it("treats a disabled API key as a transient upstream outage so fallback models take over", () => {
+    expect(classify('401 {"code":"API_KEY_DISABLED","message":"API key is disabled"}')).toEqual({
+      errorCode: "omp_provider_key_disabled",
+      errorFamily: "transient_upstream",
+      retryNotBefore: null,
+    });
+    expect(classify("401 API key is disabled (type=API_KEY_DISABLED)").errorFamily).toBe("transient_upstream");
+  });
+
   it("treats a 401 invalid_api_key as a rejected request so the issue blocks after one fresh retry", () => {
     expect(
       classify("401 Incorrect API key provided: sk-***. (type=invalid_request_error, code=invalid_api_key)").errorFamily,

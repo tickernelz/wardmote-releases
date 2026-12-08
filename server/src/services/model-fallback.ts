@@ -517,8 +517,8 @@ export async function prepareRunModelFallback(input: {
     ? forced
     : chain.find((selector) => !coolingNow(selector)) ?? startWhileAllCooling(chain, states);
   input.config.model = start;
-  input.config.fallbackModels = chain.filter((selector) => selector !== start);
-  const overlayChain = input.config.fallbackModels as string[];
+  const overlayChain = chain.filter((selector) => selector !== start && !coolingNow(selector));
+  input.config.fallbackModels = overlayChain;
   const reason: RunModelFallbackReason | null = start === primary
     ? null
     : isReason(input.context[MODEL_FALLBACK_REASON_KEY])
