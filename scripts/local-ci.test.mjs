@@ -22,7 +22,12 @@ function writeProof(dir, overrides = {}, { tamper = false } = {}) {
     mode: "release",
     clean: true,
     passed: true,
-    gates: [{ name: "policy", status: "pass", durationSec: 3 }],
+    gates: [
+      { name: "policy", status: "pass", durationSec: 3 },
+      { name: "gate-scripts", status: "pass", durationSec: 2 },
+      { name: "typecheck-build-gaps", status: "pass", durationSec: 20 },
+      { name: "build", status: "pass", durationSec: 60 },
+    ],
     startedAt: now,
     finishedAt: now,
     nodeVersion: process.version,
@@ -30,7 +35,7 @@ function writeProof(dir, overrides = {}, { tamper = false } = {}) {
   };
   const digest = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
   const record = { ...payload, durationSec: 3, host: "test", digest };
-  if (tamper) record.gates = [{ name: "policy", status: "pass", durationSec: 99 }];
+  if (tamper) record.gates = record.gates.map((g) => ({ ...g, durationSec: 99 }));
   writeFileSync(path.join(dir, `${sha}.json`), JSON.stringify(record));
 }
 
@@ -91,6 +96,15 @@ test("a proof from a dirty tree, another tree, a failed gate or changed mode fai
       assert.match(result.stderr, message);
     });
   }
+});
+
+test("a release proof missing a required gate fails", () => {
+  withProofDir((dir) => {
+    writeProof(dir, { gates: [{ name: "policy", status: "pass", durationSec: 3 }] });
+    const result = verify(dir);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /missing required gates: gate-scripts, typecheck-build-gaps, build/);
+  });
 });
 
 test("a changed-mode proof passes only when any mode is accepted", () => {

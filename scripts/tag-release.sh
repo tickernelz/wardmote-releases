@@ -13,7 +13,9 @@ Usage:
   ./scripts/tag-release.sh [--version YYYY.MDD.P] [--dry-run]
 
 Tags origin/main HEAD as v<version> and pushes the tag, which is what triggers
-the Release workflow. The commit must carry a successful ci.yml run.
+the Release workflow. The commit must carry a successful ci.yml run, or, for a
+private repository, a passing release-mode local CI proof whose trailers are
+written into the tag message and checked again by the Release workflow.
 
 Options:
   --version  Release version. Empty resolves the same slot the workflow would
@@ -72,23 +74,28 @@ release_info "  Repository: $github_repo"
 release_info "  Commit: $main_sha (${remote}/main)"
 release_info "  Tag: $tag"
 
+tag_message="Release $tag"
 repo_private="$(gh repo view "$github_repo" --json isPrivate -q .isPrivate 2>/dev/null || echo false)"
 if [ "${RELEASE_SKIP_CI_GATE:-}" = "true" ]; then
   release_info "  Skipping every CI gate (RELEASE_SKIP_CI_GATE=true)"
 elif [ "$repo_private" = "true" ]; then
   release_info "  Private repository: requiring a local CI proof instead of a remote CI run"
   "${REPO_ROOT}/scripts/release-tag-gate.sh" require-local-ci "$main_sha"
+  proof_trailers="$("${REPO_ROOT}/scripts/local-ci.sh" --trailers "$main_sha")"
+  tag_message="Release $tag
+
+$proof_trailers"
 else
   RELEASE_CI_POLL_ATTEMPTS="${RELEASE_CI_POLL_ATTEMPTS:-1}" \
     "${REPO_ROOT}/scripts/release-tag-gate.sh" require-green-ci "$github_repo" "$main_sha"
 fi
 
 if [ "$dry_run" = true ]; then
-  release_info "  [dry-run] git tag -a $tag $main_sha -m \"Release $tag\""
+  release_info "  [dry-run] git tag -a $tag $main_sha -m \"$tag_message\""
   release_info "  [dry-run] git push $remote refs/tags/$tag"
   exit 0
 fi
 
-git -C "$REPO_ROOT" tag -a "$tag" "$main_sha" -m "Release $tag"
+git -C "$REPO_ROOT" tag -a "$tag" "$main_sha" -m "$tag_message"
 git -C "$REPO_ROOT" push "$remote" "refs/tags/$tag"
 release_info "  Pushed $tag; the Release workflow takes over from here."

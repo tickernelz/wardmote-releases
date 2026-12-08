@@ -11,7 +11,7 @@ function writeExecutable(path, body) {
   writeFileSync(path, body, { mode: 0o755 });
 }
 
-function runGate(args, { ancestor = true, mainRefExists = true, ghOutputs = [], env = {} } = {}) {
+function runGate(args, { ancestor = true, mainRefExists = true, ghOutputs = [], tagMessage = "", tree = "tree123", env = {} } = {}) {
   const fixtureDir = mkdtempSync(join(tmpdir(), "wardmote-tag-gate-"));
   const binDir = join(fixtureDir, "bin");
   mkdirSync(binDir);
@@ -24,7 +24,13 @@ case " $* " in
     [ "$FAKE_ANCESTOR" = "true" ] && exit 0
     exit 1
     ;;
+  *" tag "*)
+    cat "$FAKE_TAG_MESSAGE_FILE"
+    ;;
   *" rev-parse "*)
+    case " $* " in
+      *"{tree}"*) printf '%s\n' "$FAKE_TREE"; exit 0 ;;
+    esac
     [ "$FAKE_MAIN_REF_EXISTS" = "true" ] && exit 0
     exit 1
     ;;
@@ -50,6 +56,9 @@ cat "$payload"
 `,
   );
 
+  const tagMessageFile = join(fixtureDir, "tag-message");
+  writeFileSync(tagMessageFile, tagMessage);
+
   const outputsDir = join(fixtureDir, "gh-outputs");
   mkdirSync(outputsDir);
   ghOutputs.forEach((payload, index) => {
@@ -66,11 +75,50 @@ cat "$payload"
       FAKE_MAIN_REF_EXISTS: String(mainRefExists),
       FAKE_GH_COUNTER: join(fixtureDir, "gh-calls"),
       FAKE_GH_OUTPUT_DIR: outputsDir,
+      FAKE_TAG_MESSAGE_FILE: tagMessageFile,
+      FAKE_TREE: tree,
       RELEASE_CI_POLL_DELAY_SECONDS: "0",
       ...env,
     },
   });
 }
+
+const TAG_TRAILERS = [
+  "Release v2026.925.3",
+  "",
+  "Local-CI-Proof-Sha: abc123",
+  "Local-CI-Proof-Tree: tree123",
+  `Local-CI-Proof-Digest: ${"a".repeat(64)}`,
+  "",
+].join("\n");
+
+test("require-tag-proof accepts proof trailers matching the commit", () => {
+  const result = runGate(["require-tag-proof", "v2026.925.3", "abc123"], { tagMessage: TAG_TRAILERS });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /carries a local CI proof/);
+});
+
+test("require-tag-proof rejects a tag without proof trailers", () => {
+  const result = runGate(["require-tag-proof", "v2026.925.3", "abc123"], { tagMessage: "Release v2026.925.3\n" });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /carries no local CI proof/);
+});
+
+test("require-tag-proof rejects a proof for another tree", () => {
+  const result = runGate(["require-tag-proof", "v2026.925.3", "abc123"], {
+    tagMessage: TAG_TRAILERS.replace("tree123", "othertree"),
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /does not match/);
+});
+
+test("require-tag-proof rejects a malformed digest", () => {
+  const result = runGate(["require-tag-proof", "v2026.925.3", "abc123"], {
+    tagMessage: TAG_TRAILERS.replace("a".repeat(64), "deadbeef"),
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /digest is missing or malformed/);
+});
 
 test("version-from-tag accepts a calendar tag", () => {
   const result = runGate(["version-from-tag", "v2026.925.3"]);

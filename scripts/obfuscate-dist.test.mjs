@@ -89,6 +89,24 @@ test("server obfuscation hides string literals and keeps exports working", async
   }
 });
 
+test("a second obfuscation run refuses to reprocess its own output", async () => {
+  const { repoRoot, write } = fixture();
+  try {
+    const file = write("server/dist/index.js", MODULE);
+    await obfuscateReleaseArtifacts({ repoRoot, packageDirs: ["server"] });
+    await assert.rejects(
+      obfuscateReleaseArtifacts({ repoRoot, packageDirs: ["server"] }),
+      /already carries the output of a previous obfuscation run/,
+    );
+    const forced = await obfuscateReleaseArtifacts({ repoRoot, packageDirs: ["server"], force: true });
+    assert.ok(forced.layer2.jsFiles > 0);
+    const mod = await import(pathToFileURL(file).href + "?forced");
+    assert.equal(mod.computeTotal([{ price: 1, quantity: 2 }]).runningTotal, 2);
+  } finally {
+    rmSync(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("source-serialized files, cjs entrypoints and shebangs survive untouched or intact", async () => {
   const { repoRoot, write } = fixture();
   try {

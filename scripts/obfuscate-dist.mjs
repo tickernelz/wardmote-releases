@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -282,12 +283,34 @@ function listPublicPackageDirs(repoRoot) {
     });
 }
 
+function hashFile(filePath) {
+  return createHash("sha256").update(readFileSync(filePath)).digest("hex");
+}
+
+function readObfuscationMarker(repoRoot) {
+  const markerPath = path.join(repoRoot, "node_modules/.cache/wardmote-obfuscated.json");
+  if (!existsSync(markerPath)) return null;
+  try {
+    return JSON.parse(readFileSync(markerPath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
 export async function obfuscateReleaseArtifacts({
   repoRoot = defaultRepoRoot,
   layer1 = true,
   layer2 = true,
   packageDirs = null,
+  force = false,
 } = {}) {
+  const sentinel = path.join(repoRoot, "server/dist/index.js");
+  if (existsSync(sentinel)) {
+    const marker = readObfuscationMarker(repoRoot);
+    if (marker && marker.file === "server/dist/index.js" && marker.sha256 === hashFile(sentinel) && !force) {
+      throw new Error("server/dist already carries the output of a previous obfuscation run; rebuild first, or pass --force.");
+    }
+  }
   const startedAt = Date.now();
   const packages = packageDirs
     ? packageDirs.map((dir) => ({ dir, name: dir }))
@@ -327,6 +350,12 @@ export async function obfuscateReleaseArtifacts({
     }
   }
 
+  if (existsSync(sentinel)) {
+    const markerPath = path.join(repoRoot, "node_modules/.cache/wardmote-obfuscated.json");
+    mkdirSync(path.dirname(markerPath), { recursive: true });
+    writeFileSync(markerPath, JSON.stringify({ file: "server/dist/index.js", sha256: hashFile(sentinel) }, null, 2) + "\n", "utf8");
+  }
+
   summary.durationMs = Date.now() - startedAt;
   return summary;
 }
@@ -344,11 +373,14 @@ if (!isMainThread && workerData?.mode === "obfuscate-worker") {
 } else if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
   const args = process.argv.slice(2);
   let layer2 = true;
+  let force = false;
   let packageDirs = null;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     if (arg === "--layer1-only") {
       layer2 = false;
+    } else if (arg === "--force") {
+      force = true;
     } else if (arg === "--packages") {
       i += 1;
       if (!args[i]) {
@@ -357,14 +389,14 @@ if (!isMainThread && workerData?.mode === "obfuscate-worker") {
       }
       packageDirs = args[i].split(",").map((s) => s.trim()).filter(Boolean);
     } else if (arg === "-h" || arg === "--help") {
-      console.log("Usage: obfuscate-dist.mjs [--layer1-only] [--packages dir1,dir2]");
+      console.log("Usage: obfuscate-dist.mjs [--layer1-only] [--force] [--packages dir1,dir2]");
       process.exit(0);
     } else {
       console.error(`Unknown argument: ${arg}`);
       process.exit(1);
     }
   }
-  const summary = await obfuscateReleaseArtifacts({ layer1: true, layer2, packageDirs });
+  const summary = await obfuscateReleaseArtifacts({ layer1: true, layer2, packageDirs, force });
   console.log(
     `Obfuscation complete in ${(summary.durationMs / 1000).toFixed(1)}s: ` +
       `layer1=${summary.layer1.jsFiles} files across ${summary.layer1.packages} packages (removed ${summary.layer1.removedMaps} maps, ` +

@@ -16,6 +16,7 @@ Usage:
   ./scripts/release-tag-gate.sh require-main-ancestor <sha>
   ./scripts/release-tag-gate.sh require-green-ci <repo> <sha>
   ./scripts/release-tag-gate.sh require-local-ci <sha>
+  ./scripts/release-tag-gate.sh require-tag-proof <tag> <sha>
   ./scripts/release-tag-gate.sh resolve
 
 Guards that turn a pushed v* tag into a publishable release.
@@ -28,6 +29,10 @@ require-green-ci      Fails unless ci.yml completed successfully for the exact
                       elapses; a completed non-success fails immediately.
 require-local-ci      Fails unless ./scripts/local-ci.sh recorded a passing,
                       clean release-mode proof for the exact commit and tree.
+require-tag-proof     Fails unless the annotated tag message carries
+                      Local-CI-Proof-Sha/Tree/Digest trailers matching the
+                      commit. This is the publish-time half of the local gate:
+                      a tag pushed by hand without them is rejected.
 resolve               Prints version, dry-run and auth as GITHUB_OUTPUT lines,
                       reading the tag on a push and the inputs on a dispatch.
 EOF
@@ -104,6 +109,24 @@ require_local_ci() {
     release_fail "no valid local CI proof for $sha; run ./scripts/local-ci.sh --mode release on that commit first."
 }
 
+require_tag_proof() {
+  local tag="$1" sha="$2" message proof_sha proof_tree proof_digest expected_tree
+
+  message="$(git -C "$REPO_ROOT" tag -l --format='%(contents)' "$tag")"
+  [ -n "$message" ] || release_fail "tag $tag has no readable message; cannot verify a local CI proof."
+
+  proof_sha="$(printf '%s\n' "$message" | sed -n 's/^Local-CI-Proof-Sha: //p' | head -1)"
+  proof_tree="$(printf '%s\n' "$message" | sed -n 's/^Local-CI-Proof-Tree: //p' | head -1)"
+  proof_digest="$(printf '%s\n' "$message" | sed -n 's/^Local-CI-Proof-Digest: //p' | head -1)"
+
+  [ "$proof_sha" = "$sha" ] || release_fail "tag $tag carries no local CI proof for $sha; tag it with ./scripts/tag-release.sh so the proof trailers are written."
+  expected_tree="$(git -C "$REPO_ROOT" rev-parse "${sha}^{tree}")"
+  [ "$proof_tree" = "$expected_tree" ] || release_fail "tag $tag local CI proof tree ${proof_tree:-<none>} does not match $sha."
+  printf '%s' "$proof_digest" | grep -Eq '^[0-9a-f]{64}$' || release_fail "tag $tag local CI proof digest is missing or malformed."
+
+  release_info "  tag $tag carries a local CI proof for $sha (digest ${proof_digest:0:12}...)"
+}
+
 resolve() {
   local event="${EVENT_NAME:-}" version dry_run auth
 
@@ -143,6 +166,10 @@ case "$command" in
   require-local-ci)
     [ $# -eq 1 ] || release_fail "require-local-ci requires a commit sha."
     require_local_ci "$1"
+    ;;
+  require-tag-proof)
+    [ $# -eq 2 ] || release_fail "require-tag-proof requires a tag name and a commit sha."
+    require_tag_proof "$1" "$2"
     ;;
   resolve)
     resolve

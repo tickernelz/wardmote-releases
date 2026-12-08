@@ -18,18 +18,24 @@ REQUIRED_MODE="${RELEASE_LOCAL_CI_REQUIRED_MODE:-release}"
 dry_run=false
 allow_dirty=false
 verify_sha=""
+trailers_sha=""
 run_step=""
 
 usage() {
   cat <<'EOF'
 Usage:
   ./scripts/local-ci.sh [--mode changed|release] [--base <ref>] [--proof-dir <dir>]
-                        [--cpu-quota 300%] [--mem-max 6G] [--nice 15] [--workers 2]
+                        [--cpu-quota 300%] [--mem-max 8G] [--nice 15] [--workers 2]
                         [--allow-dirty] [--dry-run]
   ./scripts/local-ci.sh --verify <sha> [--required-mode release|any] [--proof-dir <dir>]
+  ./scripts/local-ci.sh --trailers <sha> [--proof-dir <dir>]
+                        Verify, then print the Local-CI-Proof-* tag trailers.
+  Internal: --run-step policy|gate-scripts runs one gate body for the bounded runner.
 
 Runs bounded local CI gates under nice and optional systemd-run CPU/memory caps,
-recording a per-SHA proof JSON file on success.
+recording a per-SHA proof JSON file on success. The proof is procedural evidence,
+not tamper-proof: its digest only detects accidental edits, because anyone with
+write access to the proof directory can regenerate a valid digest.
 
 Modes:
   changed   Static policy checks, gate script tests, and targeted checks for files
@@ -99,6 +105,11 @@ while [ $# -gt 0 ]; do
       shift
       [ $# -gt 0 ] || fail "--verify requires a commit sha."
       verify_sha="$1"
+      ;;
+    --trailers)
+      shift
+      [ $# -gt 0 ] || fail "--trailers requires a commit sha."
+      trailers_sha="$1"
       ;;
     --run-step)
       shift
@@ -176,6 +187,15 @@ if (!Array.isArray(proof.gates) || proof.gates.length === 0 || proof.gates.some(
   console.error("Error: local CI proof gates are incomplete or failed.");
   process.exit(1);
 }
+if (proof.mode === "release") {
+  const requiredGates = ["policy", "gate-scripts", "typecheck-build-gaps", "build"];
+  const passedGates = new Set(proof.gates.filter((g) => g.status === "pass").map((g) => g.name));
+  const missingGates = requiredGates.filter((g) => !passedGates.has(g));
+  if (missingGates.length > 0) {
+    console.error(`Error: local CI release proof is missing required gates: ${missingGates.join(", ")}.`);
+    process.exit(1);
+  }
+}
 
 const canonical = JSON.stringify({
   schema: proof.schema,
@@ -214,6 +234,18 @@ if [ -n "${verify_sha}" ]; then
   exit 0
 fi
 
+if [ -n "${trailers_sha}" ]; then
+  verify_proof "${trailers_sha}" >/dev/null
+  node - "${PROOF_DIR}/${trailers_sha}.json" <<'NODE'
+const { readFileSync } = require("node:fs");
+const proof = JSON.parse(readFileSync(process.argv[2], "utf8"));
+console.log(`Local-CI-Proof-Sha: ${proof.sha}`);
+console.log(`Local-CI-Proof-Tree: ${proof.tree}`);
+console.log(`Local-CI-Proof-Digest: ${proof.digest}`);
+NODE
+  exit 0
+fi
+
 case "${MODE}" in
   changed|release) ;;
   *) fail "unsupported --mode '${MODE}' (expected changed or release)." ;;
@@ -221,6 +253,7 @@ esac
 
 HEAD_SHA="$(git -C "${REPO_ROOT}" rev-parse HEAD)"
 TREE_SHA="$(git -C "${REPO_ROOT}" rev-parse "HEAD^{tree}")"
+STATUS_SNAPSHOT="$(git -C "${REPO_ROOT}" status --porcelain)"
 IS_CLEAN=true
 if [ -n "$(git -C "${REPO_ROOT}" status --porcelain)" ]; then
   IS_CLEAN=false
@@ -324,23 +357,32 @@ run_policy_checks() {
   node ./scripts/check-local-browser-artifacts.mjs
 }
 
+GATE_SCRIPT_TEST_FILES=(
+  ./scripts/check-no-git-push.test.mjs
+  ./scripts/check-no-coauthor-trailer.test.mjs
+  ./scripts/check-legacy-name.test.mjs
+  ./scripts/check-module-boundaries.test.mjs
+  ./scripts/__tests__/run-vitest-stable-shard.test.mjs
+  ./scripts/__tests__/e2e-shard.test.mjs
+  ./scripts/__tests__/ci-timing-report.test.mjs
+  ./scripts/__tests__/server-vitest-exit-code.test.mjs
+  ./scripts/__tests__/build-standalone-concurrency.test.mjs
+  ./scripts/release-tag-gate.test.mjs
+  ./scripts/release-publish-conflict.test.mjs
+  ./scripts/obfuscate-dist.test.mjs
+  ./scripts/local-ci.test.mjs
+)
+
+is_gate_script_test() {
+  local candidate="./$1" entry
+  for entry in "${GATE_SCRIPT_TEST_FILES[@]}"; do
+    [ "${entry}" = "${candidate}" ] && return 0
+  done
+  return 1
+}
+
 run_gate_script_tests() {
-  local tests=(
-    ./scripts/check-no-git-push.test.mjs
-    ./scripts/check-no-coauthor-trailer.test.mjs
-    ./scripts/check-legacy-name.test.mjs
-    ./scripts/check-module-boundaries.test.mjs
-    ./scripts/__tests__/run-vitest-stable-shard.test.mjs
-    ./scripts/__tests__/e2e-shard.test.mjs
-    ./scripts/__tests__/ci-timing-report.test.mjs
-    ./scripts/__tests__/server-vitest-exit-code.test.mjs
-    ./scripts/__tests__/build-standalone-concurrency.test.mjs
-    ./scripts/release-tag-gate.test.mjs
-    ./scripts/release-publish-conflict.test.mjs
-    ./scripts/obfuscate-dist.test.mjs
-    ./scripts/local-ci.test.mjs
-  )
-  node --test "${tests[@]}"
+  node --test "${GATE_SCRIPT_TEST_FILES[@]}"
 }
 
 case "${run_step}" in
@@ -382,8 +424,10 @@ else
     touch_cli=false
     touch_ui=false
     touch_runner=false
+    touch_lockfile=false
     changed_vitest=()
     changed_node_tests=()
+    declare -A changed_pkg_dirs=()
 
     while IFS= read -r file; do
       [ -n "${file}" ] || continue
@@ -392,6 +436,16 @@ else
         cli/*) touch_cli=true ;;
         ui/*) touch_ui=true ;;
         packages/wardmote-runner/*) touch_runner=true ;;
+        package.json|pnpm-lock.yaml|pnpm-workspace.yaml) touch_lockfile=true ;;
+        packages/*)
+          pkg_dir="$(dirname "${file}")"
+          while [ "${pkg_dir}" != "packages" ] && [ "${pkg_dir}" != "." ] && [ ! -f "${REPO_ROOT}/${pkg_dir}/package.json" ]; do
+            pkg_dir="$(dirname "${pkg_dir}")"
+          done
+          if [ -f "${REPO_ROOT}/${pkg_dir}/package.json" ]; then
+            changed_pkg_dirs["${pkg_dir}"]=1
+          fi
+          ;;
       esac
       if [ -f "${REPO_ROOT}/${file}" ]; then
         case "${file}" in
@@ -401,7 +455,9 @@ else
             fi
             ;;
           scripts/*.test.mjs|scripts/__tests__/*.test.mjs)
-            changed_node_tests+=("${file}")
+            if ! is_gate_script_test "${file}"; then
+              changed_node_tests+=("${file}")
+            fi
             ;;
         esac
       fi
@@ -409,6 +465,19 @@ else
 
     if [ "${#changed_node_tests[@]}" -gt 0 ]; then
       run_gate "changed-script-tests" node --test "${changed_node_tests[@]}"
+    fi
+    if [ "${touch_lockfile}" = true ]; then
+      run_gate "lockfile" pnpm install --frozen-lockfile --lockfile-only --ignore-scripts
+    fi
+    if [ "${#changed_pkg_dirs[@]}" -gt 0 ]; then
+      while IFS= read -r pkg_dir; do
+        pkg_name="$(node -e 'const p=require(process.argv[1]);process.stdout.write(p.scripts&&p.scripts.typecheck?p.name:"")' "${REPO_ROOT}/${pkg_dir}/package.json" 2>/dev/null || true)"
+        if [ -n "${pkg_name}" ]; then
+          run_gate "typecheck-${pkg_name}" pnpm --filter "${pkg_name}" typecheck
+        else
+          info "  Skipping typecheck for ${pkg_dir} (no typecheck script)"
+        fi
+      done <<< "$(printf '%s\n' "${!changed_pkg_dirs[@]}" | sort)"
     fi
     if [ "${touch_server}" = true ]; then
       run_gate "typecheck-server" pnpm --filter @tickernelz/wardmote-server typecheck
@@ -431,6 +500,13 @@ fi
 if [ "${dry_run}" = true ]; then
   info "Dry run complete (no proof written)."
   exit 0
+fi
+
+FINAL_HEAD_SHA="$(git -C "${REPO_ROOT}" rev-parse HEAD)"
+FINAL_TREE_SHA="$(git -C "${REPO_ROOT}" rev-parse "HEAD^{tree}")"
+FINAL_STATUS="$(git -C "${REPO_ROOT}" status --porcelain)"
+if [ "${FINAL_HEAD_SHA}" != "${HEAD_SHA}" ] || [ "${FINAL_TREE_SHA}" != "${TREE_SHA}" ] || [ "${FINAL_STATUS}" != "${STATUS_SNAPSHOT}" ]; then
+  fail "working tree changed while the gates ran; no proof written. Rerun on a stable tree."
 fi
 
 FINISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"

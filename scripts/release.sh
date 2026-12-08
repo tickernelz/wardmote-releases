@@ -52,7 +52,9 @@ Options:
   --print-version  Print the resolved version and exit.
   --obfuscate      Minify every published dist with esbuild, drop source maps,
                    and run the low javascript-obfuscator preset on the server
-                   dist before packing. RELEASE_OBFUSCATE=true does the same.
+                   dist before packing. RELEASE_OBFUSCATE=true does the same;
+                   the Release workflow reads it from the RELEASE_OBFUSCATE
+                   repository variable. Cannot be combined with --skip-build.
 
 Auth:
   NODE_AUTH_TOKEN, when set, authenticates npm through a temporary userconfig.
@@ -83,6 +85,10 @@ while [ $# -gt 0 ]; do
   fi
   shift
 done
+
+if [ "$obfuscate" = true ] && [ "$skip_build" = true ]; then
+  release_fail "--obfuscate cannot be combined with --skip-build: obfuscation rewrites dist in place, so it must run on a fresh build."
+fi
 
 if [ -z "$version" ]; then
   version="$(next_stable_version "$(utc_date_iso)" "${CLI_PACKAGE}")"
