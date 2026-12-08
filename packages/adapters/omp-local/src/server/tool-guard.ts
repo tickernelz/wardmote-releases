@@ -54,27 +54,17 @@ export function readOnlyBlock(event) {
 
 `;
 
-function fallbackHoldSource(hold: OmpFallbackHold): string {
+function probationLimitSource(hold: OmpFallbackHold): string {
   return `const HOLD = ${JSON.stringify(hold)};
 const FIRST_EVENT_ENV_KEYS = ["PI_STREAM_FIRST_EVENT_TIMEOUT_MS", "PI_OPENAI_STREAM_FIRST_EVENT_TIMEOUT_MS"];
-const TRANSIENT_ERROR_RE = /\\b(timed out|timeout|etimedout|econnreset|econnrefused|socket hang up|overloaded|server error|internal error|service unavailable|bad gateway|gateway timeout|50[0234]|stream (?:closed|error)|temporarily unavailable|no available accounts?|concurrency limit|too many concurrent|gateway_concurrency_limit|incomplete or invalid response|stopped the response)\\b/i;
-const SWITCH_NOW_RE = /\\b(refus(?:al|ed)|cannot assist|can't assist|content policy|safety (?:policy|filter)|429|too many requests|rate[_ -]?limit|quota|usage limit|insufficient|credit|unauthori[sz]ed|forbidden|invalid api key|401|403|prompt is too long|context_length_exceeded|maximum context length)\\b/i;
 
 function bareSelector(value) {
   return typeof value === "string" ? value.trim().replace(/:(?:auto|off|minimal|low|medium|high|xhigh|max)$/i, "") : "";
 }
 
-function transientFailure(message) {
-  const text = typeof message === "string" ? message : "";
-  if (/\\bconcurrency limit|too many concurrent|gateway_concurrency_limit/i.test(text)) return true;
-  return TRANSIENT_ERROR_RE.test(text) && !SWITCH_NOW_RE.test(text);
-}
-
-function installFallbackHold(pi) {
+function installProbationLimit(pi) {
   const savedEnv = Object.fromEntries(FIRST_EVENT_ENV_KEYS.map((key) => [key, process.env[key]]));
-  const held = new Set();
   let active = HOLD.start;
-  let failures = 0;
 
   function onProbation() {
     return Boolean(HOLD.probation) && active === HOLD.probation.selector;
@@ -88,70 +78,23 @@ function installFallbackHold(pi) {
     }
   }
 
-  function holdChain(registry) {
-    if (!registry) return;
-    const until = Date.now() + HOLD.holdMs;
-    for (const selector of HOLD.selectors) {
-      if (selector === active || selector === HOLD.primary) continue;
-      if (held.has(selector)) {
-        registry.suppressSelector(selector, until);
-      } else if (!registry.isSelectorSuppressed(selector)) {
-        registry.suppressSelector(selector, until);
-        held.add(selector);
-      }
-    }
-  }
-
-  function releaseChain(registry) {
-    if (registry) for (const selector of held) registry.clearSuppressedSelector(selector);
-    held.clear();
-  }
-
-  function attemptsFor() {
-    return onProbation() ? HOLD.probation.holdAttempts : HOLD.holdAttempts;
-  }
-
   applyFirstEventLimit();
 
-  pi.on("turn_start", (_event, ctx) => {
-    if (failures === 0) holdChain(ctx.modelRegistry);
-  });
-
-  pi.on("message_end", (event, ctx) => {
+  pi.on("message_end", (event) => {
     const message = event.message;
     if (!message || message.role !== "assistant") return;
     const served = message.provider && message.model ? bareSelector(message.provider + "/" + message.model) : "";
     if (served && served !== active && HOLD.selectors.includes(served)) {
       active = served;
-      failures = 0;
       applyFirstEventLimit();
     }
-    if (message.stopReason === "aborted") return;
-    if (message.stopReason === "error") {
-      failures += 1;
-      if (!transientFailure(message.errorMessage) || failures >= attemptsFor()) releaseChain(ctx.modelRegistry);
-      else holdChain(ctx.modelRegistry);
-      return;
-    }
-    failures = 0;
-    if (ctx.modelRegistry && served) ctx.modelRegistry.clearSuppressedSelector(served);
-    holdChain(ctx.modelRegistry);
   });
 
-  pi.on("auto_retry_end", (event, ctx) => {
-    if (event.success) return;
-    failures = 0;
-    releaseChain(ctx.modelRegistry);
-  });
-
-  pi.on("retry_fallback_applied", (event, ctx) => {
+  pi.on("retry_fallback_applied", (event) => {
     const to = bareSelector(event.to);
     if (!HOLD.selectors.includes(to)) return;
-    releaseChain(ctx.modelRegistry);
     active = to;
-    failures = 0;
     applyFirstEventLimit();
-    holdChain(ctx.modelRegistry);
   });
 }
 
@@ -189,8 +132,8 @@ export function guardBashInput(input) {
   return changed ? next : null;
 }
 
-${SUBAGENT_GATE}${readOnly ? READ_ONLY_GATE : ""}${hold ? fallbackHoldSource(hold) : ""}export default function wardmoteToolGuard(pi) {
-${hold ? "  installFallbackHold(pi);\n" : ""}  pi.on("tool_call", (event) => {
+${SUBAGENT_GATE}${readOnly ? READ_ONLY_GATE : ""}${hold ? probationLimitSource(hold) : ""}export default function wardmoteToolGuard(pi) {
+${hold ? "  installProbationLimit(pi);\n" : ""}  pi.on("tool_call", (event) => {
     const delegated = subagentBlock(event);
     if (delegated) return delegated;
 ${readOnly ? "    const blocked = readOnlyBlock(event);\n    if (blocked) return blocked;\n" : ""}    if (event.toolName !== "bash") return undefined;

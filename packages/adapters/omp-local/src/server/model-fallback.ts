@@ -56,17 +56,11 @@ export function ompFallbackChain(config: Record<string, unknown>): { key: string
   return chain.length > 0 ? { key, chain } : null;
 }
 
-const HOLD_ATTEMPTS = 2;
-const PROBATION_HOLD_ATTEMPTS = 3;
-const HOLD_MS = 10 * 60_000;
-
 export interface OmpFallbackHold {
   primary: string;
   start: string;
   selectors: string[];
-  holdAttempts: number;
-  holdMs: number;
-  probation: { selector: string; firstEventTimeoutSec: number; holdAttempts: number } | null;
+  probation: { selector: string; firstEventTimeoutSec: number } | null;
 }
 
 function probationOf(config: Record<string, unknown>): { selector: string; firstEventTimeoutSec: number } | null {
@@ -77,7 +71,6 @@ function probationOf(config: Record<string, unknown>): { selector: string; first
   return { selector, firstEventTimeoutSec: Math.floor(seconds) };
 }
 
-/** What the run's OMP extension needs to keep a transient failure on the model it hit before the chain moves on. */
 export function ompFallbackHold(config: Record<string, unknown>, primary: string): OmpFallbackHold | null {
   const fallback = ompFallbackChain(config);
   if (!fallback) return null;
@@ -88,9 +81,7 @@ export function ompFallbackHold(config: Record<string, unknown>, primary: string
     primary: stripOmpThinkingSuffix(primary) || start,
     start,
     selectors,
-    holdAttempts: HOLD_ATTEMPTS,
-    holdMs: HOLD_MS,
-    probation: probation ? { ...probation, holdAttempts: PROBATION_HOLD_ATTEMPTS } : null,
+    probation,
   };
 }
 
