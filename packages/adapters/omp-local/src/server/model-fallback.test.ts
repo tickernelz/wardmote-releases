@@ -103,7 +103,7 @@ describe("OMP model fallback tracker", () => {
     ]);
   });
 
-  it("holds every chain model but the active one and the primary, with a longer hold for the model on probation", () => {
+  it("reports the chain and the probation limit for the run extension", () => {
     expect(ompFallbackHold({ model: "a/x", fallbackModels: [] }, "a/x")).toBeNull();
     expect(ompFallbackHold({
       model: "a/x",
@@ -114,9 +114,7 @@ describe("OMP model fallback tracker", () => {
       primary: "a/x",
       start: "a/x",
       selectors: ["a/x", "b/y", "c/z"],
-      holdAttempts: 2,
-      holdMs: 600000,
-      probation: { selector: "a/x", firstEventTimeoutSec: 60, holdAttempts: 3 },
+      probation: { selector: "a/x", firstEventTimeoutSec: 60 },
     });
   });
 

@@ -309,9 +309,7 @@ async function loadHold(dir: string, name: string, probation: boolean) {
     primary: "a/primary",
     start: "a/primary",
     selectors: ["a/primary", "b/backup", "c/last"],
-    holdAttempts: 2,
-    holdMs: 600_000,
-    probation: probation ? { selector: "a/primary", firstEventTimeoutSec: 60, holdAttempts: 3 } : null,
+    probation: probation ? { selector: "a/primary", firstEventTimeoutSec: 60 } : null,
   }), "utf8");
   const module = (await import(pathToFileURL(file).href)) as {
     default: (pi: { on: (event: string, fn: HoldHandler) => void }) => void;
@@ -325,7 +323,7 @@ async function loadHold(dir: string, name: string, probation: boolean) {
   return { registry, fire, failOn, held: () => [...registry.suppressed.keys()].filter((key) => registry.isSelectorSuppressed(key)).sort() };
 }
 
-describe("OMP fallback hold", () => {
+describe("OMP probation limit", () => {
   let dir: string;
   const saved = process.env.PI_STREAM_FIRST_EVENT_TIMEOUT_MS;
 
@@ -339,63 +337,36 @@ describe("OMP fallback hold", () => {
     await fs.rm(dir, { recursive: true, force: true });
   });
 
-  it("keeps the chain closed for one transient failure, then opens it for the next", async () => {
-    const hold = await loadHold(dir, "transient", false);
+  it("never suppresses a fallback selector, so OMP can switch models in the same run", async () => {
+    const hold = await loadHold(dir, "nosuppress", false);
     hold.fire({ type: "turn_start" });
-    expect(hold.held()).toEqual(["b/backup", "c/last"]);
     hold.failOn("a", "primary", "503 No available accounts: no available accounts (type=api_error)");
-    expect(hold.held()).toEqual(["b/backup", "c/last"]);
-    hold.failOn("a", "primary", "OpenAI responses stream timed out while waiting for the first event");
-    expect(hold.held()).toEqual([]);
-  });
-
-  it("opens the chain at once for a refusal or a quota error", async () => {
-    for (const message of ["Refusal (reasoning_extraction): This request was blocked", "429 Too Many Requests: usage limit reached"]) {
-      const hold = await loadHold(dir, message.slice(0, 3), false);
-      hold.fire({ type: "turn_start" });
-      hold.failOn("a", "primary", message);
-      expect(hold.held()).toEqual([]);
-    }
-  });
-
-  it("closes the chain again after a success and after a switch, without touching OMP's own cooldowns", async () => {
-    const hold = await loadHold(dir, "switch", false);
-    hold.fire({ type: "turn_start" });
-    hold.failOn("a", "primary", "503 Service Unavailable");
-    hold.fire({ type: "message_end", message: { role: "assistant", provider: "a", model: "primary", stopReason: "stop" } });
-    hold.failOn("a", "primary", "503 Service Unavailable");
-    expect(hold.held()).toEqual(["b/backup", "c/last"]);
-    hold.failOn("a", "primary", "503 Service Unavailable");
-    hold.registry.suppressSelector("a/primary", Date.now() + 300_000);
-    hold.fire({ type: "retry_fallback_applied", from: "a/primary:high", to: "b/backup:max", role: "a/primary" });
-    expect(hold.held()).toEqual(["a/primary", "c/last"]);
-    hold.failOn("b", "backup", "503 Service Unavailable");
-    expect(hold.held()).toEqual(["a/primary", "c/last"]);
-  });
-
-  it("releases the hold when OMP gives up the retry without a switch", async () => {
-    const hold = await loadHold(dir, "gave-up", false);
-    hold.fire({ type: "turn_start" });
-    hold.failOn("a", "primary", "503 Service Unavailable");
-    expect(hold.held()).toEqual(["b/backup", "c/last"]);
+    hold.failOn("a", "primary", "401 API_KEY_DISABLED");
     hold.fire({ type: "auto_retry_end", success: false, attempt: 1 });
+    hold.fire({ type: "retry_fallback_applied", from: "a/primary:high", to: "b/backup:max", role: "a/primary" });
+    hold.failOn("b", "backup", "503 Service Unavailable");
     expect(hold.held()).toEqual([]);
-    hold.fire({ type: "auto_retry_end", success: true, attempt: 1 });
-    hold.fire({ type: "turn_start" });
-    expect(hold.held()).toEqual(["b/backup", "c/last"]);
+    expect(hold.registry.suppressed.size).toBe(0);
   });
 
-  it("limits the first response only while the model on probation is active, and holds it one attempt longer", async () => {
+  it("leaves cooldowns recorded by OMP itself untouched", async () => {
+    const hold = await loadHold(dir, "untouched", false);
+    hold.registry.suppressSelector("a/primary", Date.now() + 300_000);
+    hold.fire({ type: "turn_start" });
+    hold.failOn("a", "primary", "503 Service Unavailable");
+    hold.fire({ type: "retry_fallback_applied", from: "a/primary", to: "b/backup", role: "a/primary" });
+    expect(hold.held()).toEqual(["a/primary"]);
+  });
+
+  it("limits the first response only while the model on probation is active", async () => {
     delete process.env.PI_STREAM_FIRST_EVENT_TIMEOUT_MS;
     const hold = await loadHold(dir, "probation", true);
     expect(process.env.PI_STREAM_FIRST_EVENT_TIMEOUT_MS).toBe("60000");
     hold.fire({ type: "turn_start" });
     hold.failOn("a", "primary", "stream timed out while waiting for the first event");
-    hold.failOn("a", "primary", "stream timed out while waiting for the first event");
-    expect(hold.held()).toEqual(["b/backup", "c/last"]);
-    hold.failOn("a", "primary", "stream timed out while waiting for the first event");
-    expect(hold.held()).toEqual([]);
+    expect(process.env.PI_STREAM_FIRST_EVENT_TIMEOUT_MS).toBe("60000");
     hold.fire({ type: "retry_fallback_applied", from: "a/primary", to: "b/backup", role: "a/primary" });
     expect(process.env.PI_STREAM_FIRST_EVENT_TIMEOUT_MS).toBeUndefined();
+    expect(hold.held()).toEqual([]);
   });
 });
