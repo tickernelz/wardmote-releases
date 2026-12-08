@@ -96,7 +96,8 @@ test("every file the server vitest config includes runs in exactly one server la
   const patterns = JSON.parse(includeList[1]);
   assert.ok(patterns.length > 0);
   const included = globSync(patterns, { cwd: serverRoot, exclude: (file) => /(^|\/)(node_modules|dist)$/.test(file) })
-    .map((file) => `server/${file.split(path.sep).join("/")}`);
+    .map((file) => `server/${file.split(path.sep).join("/")}`)
+    .filter((file) => !/(^|\/)(node_modules|dist)\//.test(file));
   const general = dryRunJson(["--mode", "general", "--group", "general-server", "--shard-index", "0", "--shard-count", "1"])
     .selectedGeneralServerSuites;
   const serialized = dryRunJson(["--mode", "serialized", "--shard-index", "0", "--shard-count", "1"])
