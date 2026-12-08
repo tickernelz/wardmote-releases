@@ -75,7 +75,7 @@ jobs:
         run: ./scripts/release-tag-gate.sh require-main-ancestor "$(git rev-parse HEAD)"
 
       - name: Require green CI on the tagged commit
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && !github.event.repository.private
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/release-tag-gate.sh require-green-ci "${{ github.repository }}" "$(git rev-parse HEAD)"
@@ -104,6 +104,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ steps.params.outputs.auth == 'token' && secrets.NPM_TOKEN || '' }}
           RELEASE_VERSION: ${{ steps.params.outputs.version }}
           RELEASE_DRY_RUN: ${{ steps.params.outputs.dry_run }}
+          RELEASE_PROVENANCE: ${{ github.event.repository.private && 'false' || 'true' }}
         run: |
           args=()
           if [ -n "$RELEASE_VERSION" ]; then

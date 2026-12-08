@@ -12,7 +12,9 @@ PACK_DIR=""
 # Provenance needs an OIDC build. Asking for it anywhere else leaves the
 # version staged on the registry, and the next publish of that version is
 # refused as a conflict, so the choice is made once before the loop.
-if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+if [ "${RELEASE_PROVENANCE:-}" = "false" ]; then
+  provenance_available=false
+elif [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ "${GITHUB_ACTIONS:-}" = "true" ]; then
   provenance_available=true
 else
   provenance_available=false

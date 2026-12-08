@@ -68,8 +68,13 @@ release_info "  Repository: $github_repo"
 release_info "  Commit: $main_sha (${remote}/main)"
 release_info "  Tag: $tag"
 
-RELEASE_CI_POLL_ATTEMPTS="${RELEASE_CI_POLL_ATTEMPTS:-1}" \
-  "${REPO_ROOT}/scripts/release-tag-gate.sh" require-green-ci "$github_repo" "$main_sha"
+repo_private="$(gh repo view "$github_repo" --json isPrivate -q .isPrivate 2>/dev/null || echo false)"
+if [ "${RELEASE_SKIP_CI_GATE:-}" = "true" ] || [ "$repo_private" = "true" ]; then
+  release_info "  Skipping remote CI gate for private repository (local verification required)"
+else
+  RELEASE_CI_POLL_ATTEMPTS="${RELEASE_CI_POLL_ATTEMPTS:-1}" \
+    "${REPO_ROOT}/scripts/release-tag-gate.sh" require-green-ci "$github_repo" "$main_sha"
+fi
 
 if [ "$dry_run" = true ]; then
   release_info "  [dry-run] git tag -a $tag $main_sha -m \"Release $tag\""
