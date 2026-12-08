@@ -382,7 +382,7 @@ is_gate_script_test() {
 }
 
 run_gate_script_tests() {
-  node --test "${GATE_SCRIPT_TEST_FILES[@]}"
+  node --test --test-concurrency=1 "${GATE_SCRIPT_TEST_FILES[@]}"
 }
 
 case "${run_step}" in
