@@ -18,6 +18,7 @@ REQUIRED_MODE="${RELEASE_LOCAL_CI_REQUIRED_MODE:-release}"
 dry_run=false
 allow_dirty=false
 verify_sha=""
+run_step=""
 
 usage() {
   cat <<'EOF'
@@ -98,6 +99,11 @@ while [ $# -gt 0 ]; do
       shift
       [ $# -gt 0 ] || fail "--verify requires a commit sha."
       verify_sha="$1"
+      ;;
+    --run-step)
+      shift
+      [ $# -gt 0 ] || fail "--run-step requires a value."
+      run_step="$1"
       ;;
     --required-mode)
       shift
@@ -337,6 +343,21 @@ run_gate_script_tests() {
   node --test "${tests[@]}"
 }
 
+case "${run_step}" in
+  "") ;;
+  policy)
+    cd "${REPO_ROOT}"
+    run_policy_checks
+    exit 0
+    ;;
+  gate-scripts)
+    cd "${REPO_ROOT}"
+    run_gate_script_tests
+    exit 0
+    ;;
+  *) fail "unknown --run-step '${run_step}'." ;;
+esac
+
 STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 START_EPOCH="$(date +%s)"
 
@@ -346,8 +367,8 @@ info "  Mode: ${MODE}"
 info "  Clean tree: ${IS_CLEAN}"
 info "  Bounds: nice=${NICE_LEVEL} cpu=${CPU_QUOTA} mem=${MEM_MAX} workers=${TEST_WORKERS} systemd=${SYSTEMD_ACTIVE}"
 
-run_gate "policy" bash -c "set -euo pipefail; $(declare -f run_policy_checks); run_policy_checks"
-run_gate "gate-scripts" bash -c "set -euo pipefail; $(declare -f run_gate_script_tests); run_gate_script_tests"
+run_gate "policy" bash "${REPO_ROOT}/scripts/local-ci.sh" --run-step policy
+run_gate "gate-scripts" bash "${REPO_ROOT}/scripts/local-ci.sh" --run-step gate-scripts
 
 if [ "${MODE}" = "release" ]; then
   run_gate "typecheck-build-gaps" pnpm run typecheck:build-gaps
