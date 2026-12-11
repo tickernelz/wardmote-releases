@@ -266,7 +266,7 @@ jobs:
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-          NODE_AUTH_TOKEN: ${{ steps.params.outputs.auth == 'token' && secrets.NPM_TOKEN || '' }}
+          NODE_AUTH_TOKEN: ${{ steps.params.outputs.dry_run != 'true' && steps.params.outputs.auth == 'token' && secrets.NPM_TOKEN || '' }}
           RELEASE_VERSION: ${{ steps.params.outputs.version }}
           RELEASE_DRY_RUN: ${{ steps.params.outputs.dry_run }}
           RELEASE_PROVENANCE: "false"

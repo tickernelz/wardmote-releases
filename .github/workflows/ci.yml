@@ -13,7 +13,7 @@ on:
         required: true
         type: string
       base:
-        description: Full sha of the main commit the branch forked from; enables the pull request gates (migration order, release package bootstrap, upgrade path). Empty for main.
+        description: Full sha of the tip of main the branch targets; enables the pull request gates (migration order, release package bootstrap, upgrade path). Empty for main.
         required: false
         type: string
         default: ""
