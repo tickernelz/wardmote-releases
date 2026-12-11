@@ -386,15 +386,18 @@ jobs:
         run: pnpm --filter @tickernelz/wardmote-runner build:issue-thread
         env:
           CI_SEALED_STEP: Build Runner Evalbook viewer
-      - name: Runner Rust release cache
+      - name: Restore the Runner Rust build cache
+        id: rust-cache
         if: ${{ !cancelled() }}
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        uses: actions/cache/restore@v5
         with:
-          workspaces: packages/wardmote-runner/runner -> target
-          shared-key: runner-typecheck-v1
-          cache-workspace-crates: false
-          cache-bin: false
-          save-if: ${{ inputs.ref == 'main' }}
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            packages/wardmote-runner/runner/target
+          key: runner-typecheck-v1-${{ runner.os }}-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock') }}
+          restore-keys: runner-typecheck-v1-${{ runner.os }}-
       - name: Typecheck workspaces whose build scripts skip TypeScript
         if: ${{ !cancelled() }}
         run: pnpm run typecheck:build-gaps
@@ -405,6 +408,16 @@ jobs:
         run: pnpm build
         env:
           CI_SEALED_STEP: Build
+      - name: Save the Runner Rust build cache
+        if: ${{ success() && inputs.ref == 'main' && steps.rust-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            packages/wardmote-runner/runner/target
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
       - name: Seal leftover step logs
         if: always()
         shell: bash
@@ -673,14 +686,17 @@ jobs:
           rustup toolchain list
         env:
           CI_SEALED_STEP: Select the pinned Runner Rust toolchain
-      - name: Runner Rust dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+      - name: Restore the Runner Rust build cache
+        id: rust-cache
+        uses: actions/cache/restore@v5
         with:
-          workspaces: packages/wardmote-runner/runner -> target
-          shared-key: runner-v1
-          cache-workspace-crates: false
-          cache-bin: false
-          save-if: ${{ inputs.ref == 'main' }}
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            packages/wardmote-runner/runner/target
+          key: runner-v1-${{ runner.os }}-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock') }}
+          restore-keys: runner-v1-${{ runner.os }}-
       - name: Static checks
         if: matrix.part == 'checks'
         run: pnpm --filter @tickernelz/wardmote-runner check:static
@@ -696,6 +712,16 @@ jobs:
         run: pnpm --filter @tickernelz/wardmote-runner test:typescript:vitest
         env:
           CI_SEALED_STEP: TypeScript suites
+      - name: Save the Runner Rust build cache
+        if: ${{ success() && inputs.ref == 'main' && matrix.part == 'checks' && steps.rust-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            packages/wardmote-runner/runner/target
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
       - name: Seal leftover step logs
         if: always()
         shell: bash
@@ -2143,14 +2169,16 @@ jobs:
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - name: Runner Rust release cache
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+      - name: Restore the Runner Rust build cache
+        uses: actions/cache/restore@v5
         with:
-          workspaces: packages/wardmote-runner/runner -> target
-          shared-key: runner-typecheck-v1
-          cache-workspace-crates: false
-          cache-bin: false
-          save-if: false
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            packages/wardmote-runner/runner/target
+          key: runner-typecheck-v1-${{ runner.os }}-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock') }}
+          restore-keys: runner-typecheck-v1-${{ runner.os }}-
       - name: Upgrade an existing install to this commit and keep its home
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/packages/wardmote-runner/runner/target
