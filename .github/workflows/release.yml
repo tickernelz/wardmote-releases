@@ -211,6 +211,12 @@ jobs:
           INPUT_AUTH: ${{ inputs.auth }}
           CI_SEALED_STEP: Resolve release parameters
         run: ./scripts/release-tag-gate.sh resolve >> "$GITHUB_OUTPUT"
+      - name: Require the resolved version to match the tag
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_VERSION: ${{ steps.params.outputs.version }}
+          CI_SEALED_STEP: Require the resolved version to match the tag
+        run: test "v$RELEASE_VERSION" = "$RELEASE_TAG"
       - name: Require the tag on the source commit
         if: ${{ !inputs.dry_run }}
         env:
