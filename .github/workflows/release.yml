@@ -198,11 +198,15 @@ jobs:
         uses: pnpm/action-setup@v6
         with:
           version: 9.15.4
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Resolve release parameters
         id: params
         env:
@@ -225,6 +229,7 @@ jobs:
           CI_SEALED_STEP: Require the tag on the source commit
         run: ./scripts/release-tag-gate.sh require-tag-commit "$RELEASE_TAG" "$RELEASE_SHA"
       - name: Require the commit on main
+        if: ${{ !inputs.dry_run }}
         env:
           RELEASE_SHA: ${{ inputs.sha }}
           CI_SEALED_STEP: Require the commit on main
@@ -252,6 +257,8 @@ jobs:
           key: release-cargo-${{ runner.os }}-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock') }}
           restore-keys: |
             release-cargo-${{ runner.os }}-
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Install npm with OIDC dist-tag support
         run: npm install -g npm@11.21.2
         env:
@@ -264,7 +271,7 @@ jobs:
           RELEASE_DRY_RUN: ${{ steps.params.outputs.dry_run }}
           RELEASE_PROVENANCE: "false"
           RELEASE_GITHUB_REPO: ${{ github.repository }}
-          RELEASE_OBFUSCATE: ${{ vars.RELEASE_OBFUSCATE || 'false' }}
+          RELEASE_OBFUSCATE: ${{ vars.RELEASE_OBFUSCATE || 'true' }}
           CI_SEALED_STEP: Release
         run: |
           args=(--version "$RELEASE_VERSION")
@@ -295,3 +302,5 @@ jobs:
           path: ${{ runner.temp }}/sealed-logs/*.gpg
           if-no-files-found: ignore
           retention-days: 14
+        env:
+          CI_LOG_PASSPHRASE: ""

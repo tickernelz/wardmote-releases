@@ -12,6 +12,11 @@ on:
         description: Full source commit sha to test
         required: true
         type: string
+      base:
+        description: Full sha of the main commit the branch forked from; enables the pull request gates (migration order, release package bootstrap, upgrade path). Empty for main.
+        required: false
+        type: string
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -182,12 +187,15 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         env:
           NPM_CONFIG_AUDIT: "false"
           NPM_CONFIG_FUND: "false"
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
+          CI_LOG_PASSPHRASE: ""
         with:
           version: 9.15.4
           run_install: false
@@ -209,6 +217,8 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
@@ -217,6 +227,8 @@ jobs:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: |
@@ -243,6 +255,8 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'true' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         run: pnpm store prune
@@ -254,11 +268,15 @@ jobs:
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - name: Validate migration ordering against the target branch
-        if: github.event_name == 'pull_request'
-        run: node .github/scripts/check-pr-migration-order.mjs "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
         env:
+          CI_LOG_PASSPHRASE: ""
+      - name: Validate migration ordering against the target branch
+        if: github.event_name == 'pull_request' || github.event.inputs.base != ''
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.inputs.base }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.inputs.sha }}
           CI_SEALED_STEP: Validate migration ordering against the target branch
+        run: node .github/scripts/check-pr-migration-order.mjs "$BASE_SHA" "$HEAD_SHA"
       - name: Validate Node version policy
         run: pnpm check:node-version
         env:
@@ -310,10 +328,10 @@ jobs:
         env:
           CI_SEALED_STEP: Test repository gate scripts
       - name: Verify release package bootstrap for changed manifests
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event.inputs.base != ''
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.inputs.base }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.inputs.sha }}
           CI_SEALED_STEP: Verify release package bootstrap for changed manifests
         run: |
           mapfile -t changed_paths < <(git diff --name-only "$BASE_SHA...$HEAD_SHA")
@@ -398,6 +416,8 @@ jobs:
             packages/wardmote-runner/runner/target
           key: runner-typecheck-v1-${{ runner.os }}-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock') }}
           restore-keys: runner-typecheck-v1-${{ runner.os }}-
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Typecheck workspaces whose build scripts skip TypeScript
         if: ${{ !cancelled() }}
         run: pnpm run typecheck:build-gaps
@@ -418,6 +438,8 @@ jobs:
             ~/.cargo/git/db
             packages/wardmote-runner/runner/target
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Seal leftover step logs
         if: always()
         shell: bash
@@ -430,6 +452,8 @@ jobs:
           path: ${{ runner.temp }}/sealed-logs/*.gpg
           if-no-files-found: ignore
           retention-days: 14
+        env:
+          CI_LOG_PASSPHRASE: ""
   runner:
     name: Verify Wardmote Runner (${{ matrix.part }})
     runs-on: ubuntu-latest
@@ -595,12 +619,15 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         env:
           NPM_CONFIG_AUDIT: "false"
           NPM_CONFIG_FUND: "false"
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
+          CI_LOG_PASSPHRASE: ""
         with:
           version: 9.15.4
           run_install: false
@@ -622,6 +649,8 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
@@ -630,6 +659,8 @@ jobs:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: |
@@ -656,6 +687,8 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         run: pnpm store prune
@@ -667,6 +700,8 @@ jobs:
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Select the pinned Runner Rust toolchain
         working-directory: packages/wardmote-runner
         run: |
@@ -697,6 +732,8 @@ jobs:
             packages/wardmote-runner/runner/target
           key: runner-v1-${{ runner.os }}-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock') }}
           restore-keys: runner-v1-${{ runner.os }}-
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Static checks
         if: matrix.part == 'checks'
         run: pnpm --filter @tickernelz/wardmote-runner check:static
@@ -722,6 +759,8 @@ jobs:
             ~/.cargo/git/db
             packages/wardmote-runner/runner/target
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Seal leftover step logs
         if: always()
         shell: bash
@@ -734,6 +773,8 @@ jobs:
           path: ${{ runner.temp }}/sealed-logs/*.gpg
           if-no-files-found: ignore
           retention-days: 14
+        env:
+          CI_LOG_PASSPHRASE: ""
   general:
     name: Tests (${{ matrix.label }})
     runs-on: ubuntu-latest
@@ -913,12 +954,15 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         env:
           NPM_CONFIG_AUDIT: "false"
           NPM_CONFIG_FUND: "false"
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
+          CI_LOG_PASSPHRASE: ""
         with:
           version: 9.15.4
           run_install: false
@@ -940,6 +984,8 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
@@ -948,6 +994,8 @@ jobs:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: |
@@ -974,6 +1022,8 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         run: pnpm store prune
@@ -985,6 +1035,8 @@ jobs:
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Run grouped test suites
         env:
           WARDMOTE_SERVER_TEST_WORKERS: "3"
@@ -1019,6 +1071,8 @@ jobs:
           path: ${{ runner.temp }}/sealed-logs/*.gpg
           if-no-files-found: ignore
           retention-days: 14
+        env:
+          CI_LOG_PASSPHRASE: ""
   serialized:
     name: Tests (serialized ${{ matrix.shard_index }}/2)
     runs-on: ubuntu-latest
@@ -1184,12 +1238,15 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         env:
           NPM_CONFIG_AUDIT: "false"
           NPM_CONFIG_FUND: "false"
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
+          CI_LOG_PASSPHRASE: ""
         with:
           version: 9.15.4
           run_install: false
@@ -1211,6 +1268,8 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
@@ -1219,6 +1278,8 @@ jobs:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: |
@@ -1245,6 +1306,8 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         run: pnpm store prune
@@ -1256,6 +1319,8 @@ jobs:
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Run serialized server test shard
         env:
           WARDMOTE_SERVER_TEST_WORKERS: "3"
@@ -1273,6 +1338,8 @@ jobs:
           path: ${{ runner.temp }}/sealed-logs/*.gpg
           if-no-files-found: ignore
           retention-days: 14
+        env:
+          CI_LOG_PASSPHRASE: ""
   e2e:
     name: E2E (${{ matrix.shard_index }}/4)
     runs-on: ubuntu-latest
@@ -1440,12 +1507,15 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         env:
           NPM_CONFIG_AUDIT: "false"
           NPM_CONFIG_FUND: "false"
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
+          CI_LOG_PASSPHRASE: ""
         with:
           version: 9.15.4
           run_install: false
@@ -1467,6 +1537,8 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
@@ -1475,6 +1547,8 @@ jobs:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: |
@@ -1501,6 +1575,8 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         run: pnpm store prune
@@ -1512,6 +1588,8 @@ jobs:
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Verify runner Chrome
         run: google-chrome --version
         env:
@@ -1557,6 +1635,8 @@ jobs:
           path: ${{ runner.temp }}/sealed-artifacts/e2e-1.tar.gz.gpg
           if-no-files-found: ignore
           retention-days: 14
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Upload Playwright report (seal)
         if: failure()
         shell: bash
@@ -1573,6 +1653,8 @@ jobs:
           name: playwright-report-${{ matrix.shard_index }}
           path: ${{ runner.temp }}/sealed-artifacts/e2e-2.tar.gz.gpg
           retention-days: 7
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Seal leftover step logs
         if: always()
         shell: bash
@@ -1585,6 +1667,8 @@ jobs:
           path: ${{ runner.temp }}/sealed-logs/*.gpg
           if-no-files-found: ignore
           retention-days: 14
+        env:
+          CI_LOG_PASSPHRASE: ""
   browser-gates:
     name: Mobile shell (WebKit) and contrast gate (rendered colours)
     runs-on: ubuntu-latest
@@ -1749,12 +1833,15 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         env:
           NPM_CONFIG_AUDIT: "false"
           NPM_CONFIG_FUND: "false"
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
+          CI_LOG_PASSPHRASE: ""
         with:
           version: 9.15.4
           run_install: false
@@ -1776,6 +1863,8 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
@@ -1784,6 +1873,8 @@ jobs:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: |
@@ -1810,6 +1901,8 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         run: pnpm store prune
@@ -1821,6 +1914,8 @@ jobs:
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Resolve the Playwright version
         id: playwright-version
         run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
@@ -1862,6 +1957,8 @@ jobs:
             ~/.cache/ms-playwright
             ~/.cache/playwright-apt
           key: playwright-${{ runner.os }}-${{ env.ImageOS }}-${{ steps.playwright-version.outputs.version }}-webkit-chromium
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Install WebKit and Chromium
         if: steps.image.outputs.ready != 'true'
         timeout-minutes: 15
@@ -1885,6 +1982,8 @@ jobs:
             ~/.cache/ms-playwright
             ~/.cache/playwright-apt
           key: ${{ steps.playwright-cache.outputs.cache-primary-key }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Run mobile shell tests
         id: mobile-shell
         env:
@@ -1911,6 +2010,8 @@ jobs:
           name: mobile-shell-test-results
           path: ${{ runner.temp }}/sealed-artifacts/browser-gates-1.tar.gz.gpg
           retention-days: 7
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Upload contrast report (seal)
         if: always()
         shell: bash
@@ -1925,6 +2026,8 @@ jobs:
           name: contrast-gate-report
           path: ${{ runner.temp }}/sealed-artifacts/browser-gates-2.tar.gz.gpg
           retention-days: 14
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Seal leftover step logs
         if: always()
         shell: bash
@@ -1937,9 +2040,11 @@ jobs:
           path: ${{ runner.temp }}/sealed-logs/*.gpg
           if-no-files-found: ignore
           retention-days: 14
+        env:
+          CI_LOG_PASSPHRASE: ""
   upgrade-path:
     name: Upgrade path (published release to this commit)
-    if: github.event_name == 'pull_request'
+    if: inputs.base != ''
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -2097,12 +2202,15 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         env:
           NPM_CONFIG_AUDIT: "false"
           NPM_CONFIG_FUND: "false"
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
+          CI_LOG_PASSPHRASE: ""
         with:
           version: 9.15.4
           run_install: false
@@ -2124,6 +2232,8 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'true' == 'true'
@@ -2132,6 +2242,8 @@ jobs:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: |
@@ -2158,6 +2270,8 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         run: pnpm store prune
@@ -2169,6 +2283,8 @@ jobs:
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Restore the Runner Rust build cache
         uses: actions/cache/restore@v5
         with:
@@ -2179,14 +2295,20 @@ jobs:
             packages/wardmote-runner/runner/target
           key: runner-typecheck-v1-${{ runner.os }}-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock') }}
           restore-keys: runner-typecheck-v1-${{ runner.os }}-
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Upgrade an existing install to this commit and keep its home
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/packages/wardmote-runner/runner/target
           GH_TOKEN: ${{ github.token }}
-          UPGRADE_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          UPGRADE_SHA: ${{ github.event.pull_request.head.sha }}
+          UPGRADE_REPO: tickernelz/wardmote
+          UPGRADE_SHA: ${{ inputs.sha }}
           CI_SEALED_STEP: Upgrade an existing install to this commit and keep its home
-        run: UPGRADE_PNPM_STORE="$(pnpm store path --silent)" bash scripts/test-upgrade-path.sh
+        run: |
+          UPGRADE_SOURCE_ARCHIVE="$RUNNER_TEMP/upgrade-source.tar.gz"
+          git archive --format=tar.gz --prefix=source/ --output "$UPGRADE_SOURCE_ARCHIVE" "$UPGRADE_SHA"
+          export UPGRADE_SOURCE_ARCHIVE
+          UPGRADE_PNPM_STORE="$(pnpm store path --silent)" bash scripts/test-upgrade-path.sh
       - name: Seal leftover step logs
         if: always()
         shell: bash
@@ -2199,6 +2321,8 @@ jobs:
           path: ${{ runner.temp }}/sealed-logs/*.gpg
           if-no-files-found: ignore
           retention-days: 14
+        env:
+          CI_LOG_PASSPHRASE: ""
   verify:
     name: verify
     if: always()
@@ -2374,7 +2498,7 @@ jobs:
       - name: Fail if any lane failed
         env:
           RESULTS: ${{ toJSON(needs) }}
-          PULL_REQUEST_ONLY_LANES: ${{ github.event_name == 'pull_request' && '[]' || '["upgrade-path"]' }}
+          PULL_REQUEST_ONLY_LANES: ${{ inputs.base != '' && '[]' || '["upgrade-path"]' }}
           CI_SEALED_STEP: Fail if any lane failed
         run: |
           set -euo pipefail
@@ -2397,3 +2521,5 @@ jobs:
           path: ${{ runner.temp }}/sealed-logs/*.gpg
           if-no-files-found: ignore
           retention-days: 14
+        env:
+          CI_LOG_PASSPHRASE: ""
