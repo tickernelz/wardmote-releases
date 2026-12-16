@@ -415,10 +415,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-check-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-check-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ inputs.sha }}
           restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-check-
-            rust-ci-v3-${{ runner.os }}-main-check-
+            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-check-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+            rust-ci-v3-${{ runner.os }}-main-check-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Fetch locked crates
@@ -656,10 +656,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ inputs.sha }}
           restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-
-            rust-ci-v3-${{ runner.os }}-main-bins-opt1-
+            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+            rust-ci-v3-${{ runner.os }}-main-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Fetch locked crates
@@ -981,10 +981,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-test-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-test-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ inputs.sha }}
           restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-test-opt1-
-            rust-ci-v3-${{ runner.os }}-main-test-opt1-
+            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-test-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+            rust-ci-v3-${{ runner.os }}-main-test-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Fetch locked crates
@@ -1277,10 +1277,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ inputs.sha }}
           restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-
-            rust-ci-v3-${{ runner.os }}-main-bins-opt1-
+            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+            rust-ci-v3-${{ runner.os }}-main-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Fetch locked crates
@@ -1597,11 +1597,11 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-predecessor-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-predecessor-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ inputs.sha }}
           restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-predecessor-bins-opt1-
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-
-            rust-ci-v3-${{ runner.os }}-main-bins-opt1-
+            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-predecessor-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+            rust-ci-v3-${{ runner.os }}-main-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Fetch locked crates
