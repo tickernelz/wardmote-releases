@@ -1181,8 +1181,6 @@ jobs:
     timeout-minutes: 120
     env:
       PREDECESSOR_SHA: 49afdc82bcc8e24d413fac005e959d5ff86e2619
-      PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
-      NATIVE_BINARY: ${{ github.workspace }}/target/debug/wardmote
     steps:
       - name: Install the sealed step shell
         shell: bash
@@ -1398,6 +1396,9 @@ jobs:
         env:
           CI_SEALED_STEP: Fetch locked crates
       - name: Prepare the pinned predecessor checkout
+        env:
+          PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
+          CI_SEALED_STEP: Prepare the pinned predecessor checkout
         run: |
           if ! git cat-file -e "${PREDECESSOR_SHA}^{commit}" 2>/dev/null; then
             printf 'pinned predecessor commit %s is not present in the source checkout\n' "$PREDECESSOR_SHA" >&2
@@ -1409,41 +1410,52 @@ jobs:
           pnpm run preflight:workspace-links
           pnpm --filter '@tickernelz/wardmote-server...' --filter '@tickernelz/wardmote-ui...' --filter '!@tickernelz/wardmote-runner' --workspace-concurrency=1 -r build
           cp -rT ui/dist server/ui-dist
-        env:
-          CI_SEALED_STEP: Prepare the pinned predecessor checkout
       - name: Build the native binary against the predecessor board bundle
-        run: WARDMOTE_UI_DIST="$PREDECESSOR_CHECKOUT/server/ui-dist" cargo build --workspace --bins --locked --offline --no-default-features
         env:
+          PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
           CI_SEALED_STEP: Build the native binary against the predecessor board bundle
+        run: WARDMOTE_UI_DIST="$PREDECESSOR_CHECKOUT/server/ui-dist" cargo build --workspace --bins --locked --offline --no-default-features
       - name: Prepare the verifier report directory
         run: mkdir -p "$RUNNER_TEMP/verifier-reports"
         env:
           CI_SEALED_STEP: Prepare the verifier report directory
       - name: Run the migration rehearsal oracle
-        run: target/debug/wm-verify migrations --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/migrations.json"
         env:
+          PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
+          NATIVE_BINARY: ${{ github.workspace }}/target/debug/wardmote
           CI_SEALED_STEP: Run the migration rehearsal oracle
+        run: target/debug/wm-verify migrations --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/migrations.json"
       - name: Run the embedded database oracle
-        run: target/debug/wm-verify embedded --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/embedded.json"
         env:
+          PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
+          NATIVE_BINARY: ${{ github.workspace }}/target/debug/wardmote
           CI_SEALED_STEP: Run the embedded database oracle
+        run: target/debug/wm-verify embedded --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/embedded.json"
       - name: Run the account compatibility oracle
-        run: target/debug/wm-verify accounts --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/accounts.json"
         env:
+          PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
+          NATIVE_BINARY: ${{ github.workspace }}/target/debug/wardmote
           CI_SEALED_STEP: Run the account compatibility oracle
+        run: target/debug/wm-verify accounts --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/accounts.json"
       - name: Run the native service oracle
-        run: target/debug/wm-verify native-service --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/native-service.json"
         env:
+          PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
+          NATIVE_BINARY: ${{ github.workspace }}/target/debug/wardmote
           CI_SEALED_STEP: Run the native service oracle
+        run: target/debug/wm-verify native-service --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/native-service.json"
       - name: Run the substrate rehearsal oracle
         env:
+          PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
+          NATIVE_BINARY: ${{ github.workspace }}/target/debug/wardmote
           WM_VERIFY_SOURCE: ${{ env.PREDECESSOR_SHA }}
           CI_SEALED_STEP: Run the substrate rehearsal oracle
         run: target/debug/wm-verify substrate --db embedded,external --fixtures empty,old,current,interrupted --passes 2 --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/substrate.json"
       - name: Run the service handoff oracle
-        run: target/debug/wm-verify handoff --db embedded,external --direction forward,reverse,forward --inject every-boundary --binary "$NATIVE_BINARY" --checkout "$PREDECESSOR_CHECKOUT" > "$RUNNER_TEMP/verifier-reports/handoff.json"
         env:
+          PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
+          NATIVE_BINARY: ${{ github.workspace }}/target/debug/wardmote
           CI_SEALED_STEP: Run the service handoff oracle
+        run: target/debug/wm-verify handoff --db embedded,external --direction forward,reverse,forward --inject every-boundary --binary "$NATIVE_BINARY" --checkout "$PREDECESSOR_CHECKOUT" > "$RUNNER_TEMP/verifier-reports/handoff.json"
       - name: Upload verifier predecessor reports (seal)
         if: always()
         shell: bash
