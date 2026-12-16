@@ -20,7 +20,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: rust-ci-${{ inputs.ref == 'main' && inputs.sha || inputs.ref }}
+  group: rust-ci-${{ inputs.ref }}-${{ inputs.sha }}
   cancel-in-progress: true
 env:
   CARGO_TERM_COLOR: always
@@ -188,6 +188,14 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
+      - name: Pin source timestamps
+        run: |
+          commit="$(git rev-parse HEAD)"
+          seconds="$(git show -s --format=%ct "$commit")"
+          fraction="$(printf '%09d' "$((16#${commit:0:8} % 1000000000))")"
+          git ls-files -z | xargs -0 touch -h -d "@$seconds.$fraction"
+        env:
+          CI_SEALED_STEP: Pin source timestamps
       - name: Set up the pinned Rust toolchain
         run: |
           toolchain="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)"
@@ -370,6 +378,14 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
+      - name: Pin source timestamps
+        run: |
+          commit="$(git rev-parse HEAD)"
+          seconds="$(git show -s --format=%ct "$commit")"
+          fraction="$(printf '%09d' "$((16#${commit:0:8} % 1000000000))")"
+          git ls-files -z | xargs -0 touch -h -d "@$seconds.$fraction"
+        env:
+          CI_SEALED_STEP: Pin source timestamps
       - name: Set up the pinned Rust toolchain
         run: |
           toolchain="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)"
@@ -387,6 +403,7 @@ jobs:
           mkdir -p ui/dist/assets
           printf '%s\n' '<!doctype html><html><body><div id="root"></div><script type="module" src="/assets/app.js"></script></body></html>' > ui/dist/index.html
           printf '%s\n' 'export {};' > ui/dist/assets/app.js
+          touch -t 200001010000 ui/dist ui/dist/index.html ui/dist/assets ui/dist/assets/app.js
         env:
           CI_SEALED_STEP: Provide a minimal board distribution for Rust checks
       - name: Restore the Cargo cache
@@ -603,6 +620,14 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
+      - name: Pin source timestamps
+        run: |
+          commit="$(git rev-parse HEAD)"
+          seconds="$(git show -s --format=%ct "$commit")"
+          fraction="$(printf '%09d' "$((16#${commit:0:8} % 1000000000))")"
+          git ls-files -z | xargs -0 touch -h -d "@$seconds.$fraction"
+        env:
+          CI_SEALED_STEP: Pin source timestamps
       - name: Set up the pinned Rust toolchain
         run: |
           toolchain="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)"
@@ -619,6 +644,7 @@ jobs:
           mkdir -p ui/dist/assets
           printf '%s\n' '<!doctype html><html><body><div id="root"></div><script type="module" src="/assets/app.js"></script></body></html>' > ui/dist/index.html
           printf '%s\n' 'export {};' > ui/dist/assets/app.js
+          touch -t 200001010000 ui/dist ui/dist/index.html ui/dist/assets ui/dist/assets/app.js
         env:
           CI_SEALED_STEP: Provide a minimal board distribution for Rust builds
       - name: Restore the Cargo cache
@@ -827,6 +853,14 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
+      - name: Pin source timestamps
+        run: |
+          commit="$(git rev-parse HEAD)"
+          seconds="$(git show -s --format=%ct "$commit")"
+          fraction="$(printf '%09d' "$((16#${commit:0:8} % 1000000000))")"
+          git ls-files -z | xargs -0 touch -h -d "@$seconds.$fraction"
+        env:
+          CI_SEALED_STEP: Pin source timestamps
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
@@ -935,6 +969,7 @@ jobs:
           mkdir -p ui/dist/assets
           printf '%s\n' '<!doctype html><html><body><div id="root"></div><script type="module" src="/assets/app.js"></script></body></html>' > ui/dist/index.html
           printf '%s\n' 'export {};' > ui/dist/assets/app.js
+          touch -t 200001010000 ui/dist ui/dist/index.html ui/dist/assets ui/dist/assets/app.js
         env:
           CI_SEALED_STEP: Provide a minimal board distribution for Rust tests
       - name: Restore the Cargo cache
@@ -1206,6 +1241,14 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
+      - name: Pin source timestamps
+        run: |
+          commit="$(git rev-parse HEAD)"
+          seconds="$(git show -s --format=%ct "$commit")"
+          fraction="$(printf '%09d' "$((16#${commit:0:8} % 1000000000))")"
+          git ls-files -z | xargs -0 touch -h -d "@$seconds.$fraction"
+        env:
+          CI_SEALED_STEP: Pin source timestamps
       - name: Set up the pinned Rust toolchain
         run: |
           toolchain="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)"
@@ -1222,6 +1265,7 @@ jobs:
           mkdir -p ui/dist/assets
           printf '%s\n' '<!doctype html><html><body><div id="root"></div><script type="module" src="/assets/app.js"></script></body></html>' > ui/dist/index.html
           printf '%s\n' 'export {};' > ui/dist/assets/app.js
+          touch -t 200001010000 ui/dist ui/dist/index.html ui/dist/assets ui/dist/assets/app.js
         env:
           CI_SEALED_STEP: Provide a minimal board distribution for the native verifier binary
       - name: Restore the Cargo cache
@@ -1490,6 +1534,14 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
+      - name: Pin source timestamps
+        run: |
+          commit="$(git rev-parse HEAD)"
+          seconds="$(git show -s --format=%ct "$commit")"
+          fraction="$(printf '%09d' "$((16#${commit:0:8} % 1000000000))")"
+          git ls-files -z | xargs -0 touch -h -d "@$seconds.$fraction"
+        env:
+          CI_SEALED_STEP: Pin source timestamps
       - name: Set up the pinned Rust toolchain
         run: |
           toolchain="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)"
