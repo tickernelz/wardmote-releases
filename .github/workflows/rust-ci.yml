@@ -194,6 +194,7 @@ jobs:
           seconds="$(git show -s --format=%ct "$commit")"
           fraction="$(printf '%09d' "$((16#${commit:0:8} % 1000000000))")"
           git ls-files -z | xargs -0 touch -h -d "@$seconds.$fraction"
+          find . -mindepth 1 \( -name .git -o -name target -o -name node_modules \) -prune -o -type d -exec touch -h -d "@$seconds.$fraction" {} +
         env:
           CI_SEALED_STEP: Pin source timestamps
       - name: Set up the pinned Rust toolchain
@@ -384,6 +385,7 @@ jobs:
           seconds="$(git show -s --format=%ct "$commit")"
           fraction="$(printf '%09d' "$((16#${commit:0:8} % 1000000000))")"
           git ls-files -z | xargs -0 touch -h -d "@$seconds.$fraction"
+          find . -mindepth 1 \( -name .git -o -name target -o -name node_modules \) -prune -o -type d -exec touch -h -d "@$seconds.$fraction" {} +
         env:
           CI_SEALED_STEP: Pin source timestamps
       - name: Set up the pinned Rust toolchain
@@ -634,6 +636,7 @@ jobs:
           seconds="$(git show -s --format=%ct "$commit")"
           fraction="$(printf '%09d' "$((16#${commit:0:8} % 1000000000))")"
           git ls-files -z | xargs -0 touch -h -d "@$seconds.$fraction"
+          find . -mindepth 1 \( -name .git -o -name target -o -name node_modules \) -prune -o -type d -exec touch -h -d "@$seconds.$fraction" {} +
         env:
           CI_SEALED_STEP: Pin source timestamps
       - name: Set up the pinned Rust toolchain
@@ -678,29 +681,6 @@ jobs:
           fi
         env:
           CI_SEALED_STEP: Refresh restored target timestamps
-      - name: Diagnose cargo freshness
-        id: diag
-        if: steps.cargo-cache.outputs.cache-hit == 'true'
-        env:
-          CARGO_LOG: cargo::core::compiler::fingerprint=trace
-          CARGO_TERM_COLOR: never
-          CI_SEALED_STEP: Diagnose cargo freshness
-        run: |
-          set -uo pipefail
-          count="$(find target/debug/.fingerprint -type f | wc -l || true)"
-          cargo build --workspace --bins --locked --offline --no-default-features -vv > "$RUNNER_TEMP/diag-build.log" 2>&1
-          rc=$?
-          dirty="$(grep -m1 'Dirty ' "$RUNNER_TEMP/diag-build.log" || true)"
-          dirty="$(printf '%s' "$dirty" | tr -cd 'A-Za-z0-9._-' | cut -c1-380 || true)"
-          printf 'code=%s\n' "n${count}rc${rc}-${dirty}" >> "$GITHUB_OUTPUT"
-      - name: Record cargo diagnosis
-        if: steps.cargo-cache.outputs.cache-hit == 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ runner.temp }}/diag-build.log
-          key: diag-${{ github.run_id }}-${{ steps.diag.outputs.code }}
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Fetch locked crates
         run: cargo fetch --locked
         env:
@@ -898,6 +878,7 @@ jobs:
           seconds="$(git show -s --format=%ct "$commit")"
           fraction="$(printf '%09d' "$((16#${commit:0:8} % 1000000000))")"
           git ls-files -z | xargs -0 touch -h -d "@$seconds.$fraction"
+          find . -mindepth 1 \( -name .git -o -name target -o -name node_modules \) -prune -o -type d -exec touch -h -d "@$seconds.$fraction" {} +
         env:
           CI_SEALED_STEP: Pin source timestamps
       - name: Setup Node.js
@@ -1294,6 +1275,7 @@ jobs:
           seconds="$(git show -s --format=%ct "$commit")"
           fraction="$(printf '%09d' "$((16#${commit:0:8} % 1000000000))")"
           git ls-files -z | xargs -0 touch -h -d "@$seconds.$fraction"
+          find . -mindepth 1 \( -name .git -o -name target -o -name node_modules \) -prune -o -type d -exec touch -h -d "@$seconds.$fraction" {} +
         env:
           CI_SEALED_STEP: Pin source timestamps
       - name: Set up the pinned Rust toolchain
@@ -1595,6 +1577,7 @@ jobs:
           seconds="$(git show -s --format=%ct "$commit")"
           fraction="$(printf '%09d' "$((16#${commit:0:8} % 1000000000))")"
           git ls-files -z | xargs -0 touch -h -d "@$seconds.$fraction"
+          find . -mindepth 1 \( -name .git -o -name target -o -name node_modules \) -prune -o -type d -exec touch -h -d "@$seconds.$fraction" {} +
         env:
           CI_SEALED_STEP: Pin source timestamps
       - name: Set up the pinned Rust toolchain
