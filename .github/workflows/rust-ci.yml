@@ -678,6 +678,36 @@ jobs:
           fi
         env:
           CI_SEALED_STEP: Refresh restored target timestamps
+      - name: Diagnose cargo freshness
+        id: diag
+        if: steps.cargo-cache.outputs.cache-hit == 'true'
+        env:
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
+          CI_SEALED_STEP: Diagnose cargo freshness
+        run: |
+          set -uo pipefail
+          fp=no
+          count=0
+          if [ -d target/debug/.fingerprint ]; then
+            fp=yes
+            count="$(find target/debug/.fingerprint -type f | wc -l)"
+          fi
+          cargo build --workspace --bins --locked --offline --no-default-features -vv > "$RUNNER_TEMP/diag-build.log" 2>&1
+          rc=$?
+          compiling="$(grep -c '^   Compiling' "$RUNNER_TEMP/diag-build.log" || true)"
+          fresh="$(grep -c '^       Fresh' "$RUNNER_TEMP/diag-build.log" || true)"
+          reasons="$(grep -m1 -E 'fingerprint error|dirty|stale|mtime|changed|missing' "$RUNNER_TEMP/diag-build.log" | tr -cd 'A-Za-z0-9._-' | cut -c1-80 || true)"
+          first="$(grep -m1 -E '^error|^warning: ' "$RUNNER_TEMP/diag-build.log" | tr -cd 'A-Za-z0-9._-' | cut -c1-60 || true)"
+          code="fp${fp}n${count}c${compiling}f${fresh}rc${rc}-${reasons}-${first}"
+          printf 'code=%s\n' "$code" >> "$GITHUB_OUTPUT"
+      - name: Record cargo diagnosis
+        if: steps.cargo-cache.outputs.cache-hit == 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/diag-build.log
+          key: diag-${{ github.run_id }}-${{ steps.diag.outputs.code }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Fetch locked crates
         run: cargo fetch --locked
         env:
