@@ -1928,7 +1928,7 @@ jobs:
           CI_SEALED_STEP: Check out the source
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
-          SOURCE_FETCH_DEPTH: "1"
+          SOURCE_FETCH_DEPTH: "0"
           SOURCE_FETCH_TAGS: "false"
         run: |
           if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
