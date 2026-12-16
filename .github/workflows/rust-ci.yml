@@ -1335,7 +1335,7 @@ jobs:
               return name, process.returncode, process.stderr
 
           failed = False
-          with ThreadPoolExecutor(max_workers=4) as pool:
+          with ThreadPoolExecutor(max_workers=2) as pool:
               for name, code, stderr in pool.map(run, commands):
                   if code != 0:
                       failed = True
@@ -1628,10 +1628,13 @@ jobs:
             ${{ runner.temp }}/predecessor/server/node_modules
             ${{ runner.temp }}/predecessor/ui/node_modules
             ${{ runner.temp }}/predecessor/packages/*/node_modules
+            ${{ runner.temp }}/predecessor/packages/*/*/node_modules
+            ${{ runner.temp }}/predecessor/packages/plugins/*/*/node_modules
             ${{ runner.temp }}/predecessor/server/dist
             ${{ runner.temp }}/predecessor/server/ui-dist
             ${{ runner.temp }}/predecessor/ui/dist
             ${{ runner.temp }}/predecessor/packages/*/dist
+            ${{ runner.temp }}/predecessor/packages/*/*/dist
           key: rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-predecessor-tree-49afdc82bcc8e24d413fac005e959d5ff86e2619-v1
           restore-keys: |
             rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-predecessor-tree-49afdc82bcc8e24d413fac005e959d5ff86e2619-
@@ -1688,7 +1691,7 @@ jobs:
               return name, process.returncode, process.stderr
 
           failed = False
-          with ThreadPoolExecutor(max_workers=4) as pool:
+          with ThreadPoolExecutor(max_workers=2) as pool:
               for name, code, stderr in pool.map(run, commands):
                   if code != 0:
                       failed = True
@@ -1735,10 +1738,13 @@ jobs:
             ${{ runner.temp }}/predecessor/server/node_modules
             ${{ runner.temp }}/predecessor/ui/node_modules
             ${{ runner.temp }}/predecessor/packages/*/node_modules
+            ${{ runner.temp }}/predecessor/packages/*/*/node_modules
+            ${{ runner.temp }}/predecessor/packages/plugins/*/*/node_modules
             ${{ runner.temp }}/predecessor/server/dist
             ${{ runner.temp }}/predecessor/server/ui-dist
             ${{ runner.temp }}/predecessor/ui/dist
             ${{ runner.temp }}/predecessor/packages/*/dist
+            ${{ runner.temp }}/predecessor/packages/*/*/dist
           key: ${{ steps.predecessor-cache.outputs.cache-primary-key }}
         env:
           CI_LOG_PASSPHRASE: ""
