@@ -683,24 +683,16 @@ jobs:
         if: steps.cargo-cache.outputs.cache-hit == 'true'
         env:
           CARGO_LOG: cargo::core::compiler::fingerprint=trace
+          CARGO_TERM_COLOR: never
           CI_SEALED_STEP: Diagnose cargo freshness
         run: |
           set -uo pipefail
-          fp=no
-          count=0
-          if [ -d target/debug/.fingerprint ]; then
-            fp=yes
-            count="$(find target/debug/.fingerprint -type f | wc -l)"
-          fi
+          count="$(find target/debug/.fingerprint -type f | wc -l || true)"
           cargo build --workspace --bins --locked --offline --no-default-features -vv > "$RUNNER_TEMP/diag-build.log" 2>&1
           rc=$?
-          dirty="$(grep -m1 '^ *Dirty ' "$RUNNER_TEMP/diag-build.log" || true)"
-          dirty="$(printf '%s' "$dirty" | tr -cd 'A-Za-z0-9._:/(),=-' | cut -c1-260 || true)"
-          sample="$(find target/debug/.fingerprint -type f -print -quit 2>/dev/null || true)"
-          fpstat="$(stat -c '%y' "$sample" 2>/dev/null | tr -cd '0-9.' || true)"
-          srcstat="$(stat -c '%y' Cargo.toml 2>/dev/null | tr -cd '0-9.' || true)"
-          code="fp${fp}n${count}rc${rc}_s${srcstat}_f${fpstat}_${dirty}"
-          printf 'code=%s\n' "$code" >> "$GITHUB_OUTPUT"
+          dirty="$(grep -m1 'Dirty ' "$RUNNER_TEMP/diag-build.log" || true)"
+          dirty="$(printf '%s' "$dirty" | tr -cd 'A-Za-z0-9._-' | cut -c1-380 || true)"
+          printf 'code=%s\n' "n${count}rc${rc}-${dirty}" >> "$GITHUB_OUTPUT"
       - name: Record cargo diagnosis
         if: steps.cargo-cache.outputs.cache-hit == 'true'
         uses: actions/cache/save@v5
