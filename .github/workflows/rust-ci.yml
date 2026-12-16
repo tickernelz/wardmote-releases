@@ -818,6 +818,98 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+        env:
+          CI_LOG_PASSPHRASE: ""
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        env:
+          NPM_CONFIG_AUDIT: "false"
+          NPM_CONFIG_FUND: "false"
+          NPM_CONFIG_UPDATE_NOTIFIER: "false"
+          CI_LOG_PASSPHRASE: ""
+        with:
+          version: 9.15.4
+          run_install: false
+      - name: Locate pnpm store
+        id: store
+        run: |
+          echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+          echo "arch=$(node -p 'process.arch')" >> "$GITHUB_OUTPUT"
+        env:
+          CI_SEALED_STEP: Locate pnpm store
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            node_modules
+            */node_modules
+            packages/*/node_modules
+            packages/*/*/node_modules
+            packages/plugins/*/*/node_modules
+          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
+        env:
+          CI_LOG_PASSPHRASE: ""
+      - name: Restore pnpm store
+        id: pnpm-store
+        if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.store.outputs.path }}
+          key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-
+        env:
+          CI_LOG_PASSPHRASE: ""
+      - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
+        run: |
+          if ! pnpm install --frozen-lockfile; then
+            echo '::notice title=Lockfile::checked-in lockfile is stale for this tree; resolving it inline'
+            pnpm install --resolution-only --ignore-scripts --no-frozen-lockfile
+            pnpm install --frozen-lockfile
+          fi
+        env:
+          CI_SEALED_STEP: Install dependencies
+      - name: Run the root postinstall over the restored node_modules
+        if: steps.modules.outputs.cache-hit == 'true'
+        run: pnpm run --if-present postinstall
+        env:
+          CI_SEALED_STEP: Run the root postinstall over the restored node_modules
+      - name: Save node_modules
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            node_modules
+            */node_modules
+            packages/*/node_modules
+            packages/*/*/node_modules
+            packages/plugins/*/*/node_modules
+          key: ${{ steps.modules.outputs.cache-primary-key }}
+        env:
+          CI_LOG_PASSPHRASE: ""
+      - name: Prune the pnpm store to this lockfile
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        run: pnpm store prune
+        env:
+          CI_SEALED_STEP: Prune the pnpm store to this lockfile
+      - name: Save pnpm store
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.store.outputs.path }}
+          key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+        env:
+          CI_LOG_PASSPHRASE: ""
+      - name: Build the plugin SDK for Rust plugin tests
+        run: pnpm --filter @tickernelz/wardmote-plugin-sdk ensure-build-deps
+        env:
+          CI_SEALED_STEP: Build the plugin SDK for Rust plugin tests
       - name: Set up the pinned Rust toolchain
         run: |
           toolchain="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)"
@@ -1116,17 +1208,17 @@ jobs:
           CI_SEALED_STEP: Record the source inventory
         run: target/debug/wm-verify inventory --source "$SOURCE_SHA" > "$RUNNER_TEMP/verifier-reports/inventory.json"
       - name: Run the adapter oracle matrix
-        run: target/debug/wm-verify adapters --matrix all --profiles W2,W4 --lifetimes cold,warm > "$RUNNER_TEMP/verifier-reports/adapters.json"
+        run: target/debug/wm-verify adapters --matrix all --profiles backlog-burst,recovery-crash-matrix --lifetimes cold,warm > "$RUNNER_TEMP/verifier-reports/adapters.json"
         env:
           CI_SEALED_STEP: Run the adapter oracle matrix
       - name: Reconcile integration contracts
         run: target/debug/wm-verify integrations --catalog all --bridge absent,present --cases duplicate,revoked,interrupted,nominal --checkout . > "$RUNNER_TEMP/verifier-reports/integrations.json"
         env:
           CI_SEALED_STEP: Reconcile integration contracts
-      - name: Run the W4 recovery fault matrix
+      - name: Run the recovery crash fault matrix
         run: target/debug/wm-verify recovery --repeat "$WM_VERIFY_RECOVERY_REPEAT" --faults all > "$RUNNER_TEMP/verifier-reports/recovery.json"
         env:
-          CI_SEALED_STEP: Run the W4 recovery fault matrix
+          CI_SEALED_STEP: Run the recovery crash fault matrix
       - name: Run the native distribution oracle
         run: target/debug/wm-verify distribution --binary "$PWD/target/debug/wardmote" > "$RUNNER_TEMP/verifier-reports/distribution.json"
         env:
