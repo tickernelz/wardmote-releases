@@ -2113,6 +2113,7 @@ jobs:
             --runs 3 \
             --api-samples 10 \
             --budget tests/perf/ui/budget.json \
+            --locked-main-sha "${{ inputs.base }}" \
             --out "$report_dir"
         env:
           CI_SEALED_STEP: Check the UI performance budget
