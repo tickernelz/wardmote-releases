@@ -431,6 +431,13 @@ jobs:
           fi
         env:
           CI_SEALED_STEP: Refresh restored target timestamps
+      - name: Invalidate fallback restored target
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: |
+          git ls-files -z | xargs -0 touch -h
+          find . -mindepth 1 \( -name .git -o -name target -o -name node_modules \) -prune -o -type d -exec touch -h {} +
+        env:
+          CI_SEALED_STEP: Invalidate fallback restored target
       - name: Fetch locked crates
         run: cargo fetch --locked
         env:
@@ -681,6 +688,13 @@ jobs:
           fi
         env:
           CI_SEALED_STEP: Refresh restored target timestamps
+      - name: Invalidate fallback restored target
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: |
+          git ls-files -z | xargs -0 touch -h
+          find . -mindepth 1 \( -name .git -o -name target -o -name node_modules \) -prune -o -type d -exec touch -h {} +
+        env:
+          CI_SEALED_STEP: Invalidate fallback restored target
       - name: Fetch locked crates
         run: cargo fetch --locked
         env:
@@ -1015,6 +1029,13 @@ jobs:
           fi
         env:
           CI_SEALED_STEP: Refresh restored target timestamps
+      - name: Invalidate fallback restored target
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: |
+          git ls-files -z | xargs -0 touch -h
+          find . -mindepth 1 \( -name .git -o -name target -o -name node_modules \) -prune -o -type d -exec touch -h {} +
+        env:
+          CI_SEALED_STEP: Invalidate fallback restored target
       - name: Fetch locked crates
         run: cargo fetch --locked
         env:
@@ -1320,6 +1341,13 @@ jobs:
           fi
         env:
           CI_SEALED_STEP: Refresh restored target timestamps
+      - name: Invalidate fallback restored target
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: |
+          git ls-files -z | xargs -0 touch -h
+          find . -mindepth 1 \( -name .git -o -name target -o -name node_modules \) -prune -o -type d -exec touch -h {} +
+        env:
+          CI_SEALED_STEP: Invalidate fallback restored target
       - name: Fetch locked crates
         run: cargo fetch --locked
         env:
@@ -1650,6 +1678,13 @@ jobs:
           fi
         env:
           CI_SEALED_STEP: Refresh restored target timestamps
+      - name: Invalidate fallback restored target
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: |
+          git ls-files -z | xargs -0 touch -h
+          find . -mindepth 1 \( -name .git -o -name target -o -name node_modules \) -prune -o -type d -exec touch -h {} +
+        env:
+          CI_SEALED_STEP: Invalidate fallback restored target
       - name: Fetch locked crates
         run: cargo fetch --locked
         env:
