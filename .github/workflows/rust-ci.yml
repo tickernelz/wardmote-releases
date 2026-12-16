@@ -289,7 +289,7 @@ jobs:
         env:
           CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        if: ${{ 'true' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         with:
           path: |
@@ -302,12 +302,12 @@ jobs:
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'true' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         run: pnpm store prune
         env:
           CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'true' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         with:
           path: ${{ steps.store.outputs.path }}
@@ -591,7 +591,7 @@ jobs:
         env:
           CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         with:
           path: |
@@ -604,12 +604,12 @@ jobs:
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         run: pnpm store prune
         env:
           CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         with:
           path: ${{ steps.store.outputs.path }}
@@ -926,7 +926,7 @@ jobs:
         env:
           CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         with:
           path: |
@@ -939,12 +939,12 @@ jobs:
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         run: pnpm store prune
         env:
           CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         with:
           path: ${{ steps.store.outputs.path }}
@@ -984,17 +984,25 @@ jobs:
       matrix:
         include:
           - shard_index: 0
-            shard: 1/6
+            shard: 1/10
           - shard_index: 1
-            shard: 2/6
+            shard: 2/10
           - shard_index: 2
-            shard: 3/6
+            shard: 3/10
           - shard_index: 3
-            shard: 4/6
+            shard: 4/10
           - shard_index: 4
-            shard: 5/6
+            shard: 5/10
           - shard_index: 5
-            shard: 6/6
+            shard: 6/10
+          - shard_index: 6
+            shard: 7/10
+          - shard_index: 7
+            shard: 8/10
+          - shard_index: 8
+            shard: 9/10
+          - shard_index: 9
+            shard: 10/10
     steps:
       - name: Install the sealed step shell
         shell: bash
@@ -1246,7 +1254,7 @@ jobs:
         env:
           CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         with:
           path: |
@@ -1259,12 +1267,12 @@ jobs:
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         run: pnpm store prune
         env:
           CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         with:
           path: ${{ steps.store.outputs.path }}
@@ -1297,7 +1305,7 @@ jobs:
           WARDMOTE_PLAYWRIGHT_CHANNEL: chrome
           CI_SEALED_STEP: Run e2e tests
         run: |
-          specs="$(node ./scripts/e2e-shard.mjs --shard-index ${{ matrix.shard_index }} --shard-count 6)"
+          specs="$(node ./scripts/e2e-shard.mjs --shard-index ${{ matrix.shard_index }} --shard-count 10)"
           echo "shard ${{ matrix.shard_index }} specs: $specs"
           # shellcheck disable=SC2086
           pnpm run test:e2e $specs
@@ -1610,7 +1618,7 @@ jobs:
         env:
           CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         with:
           path: |
@@ -1623,12 +1631,12 @@ jobs:
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         run: pnpm store prune
         env:
           CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         with:
           path: ${{ steps.store.outputs.path }}
@@ -2017,7 +2025,7 @@ jobs:
         env:
           CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         with:
           path: |
@@ -2030,12 +2038,12 @@ jobs:
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         run: pnpm store prune
         env:
           CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         with:
           path: ${{ steps.store.outputs.path }}
@@ -2645,9 +2653,7 @@ jobs:
           CI_SEALED_STEP: Refresh restored target timestamps
       - name: Invalidate fallback restored target
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: |
-          git ls-files -z | xargs -0 touch -h
-          find . -mindepth 1 \( -name .git -o -name target -o -name node_modules \) -prune -o -type d -exec touch -h {} +
+        run: bash .github/scripts/rust-ci-invalidate-fallback.sh
         env:
           CI_SEALED_STEP: Invalidate fallback restored target
       - name: Fetch locked crates
@@ -2667,6 +2673,13 @@ jobs:
           fi
         env:
           CI_SEALED_STEP: Run clippy when the pinned toolchain provides it
+      - name: Record cached source revision
+        if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
+        run: |
+          mkdir -p target
+          git rev-parse HEAD > target/.rust-ci-source-sha
+        env:
+          CI_SEALED_STEP: Record cached source revision
       - name: Save the Cargo cache
         if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
         uses: actions/cache/save@v5
@@ -2953,9 +2966,7 @@ jobs:
           CI_SEALED_STEP: Refresh restored target timestamps
       - name: Invalidate fallback restored target
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: |
-          git ls-files -z | xargs -0 touch -h
-          find . -mindepth 1 \( -name .git -o -name target -o -name node_modules \) -prune -o -type d -exec touch -h {} +
+        run: bash .github/scripts/rust-ci-invalidate-fallback.sh
         env:
           CI_SEALED_STEP: Invalidate fallback restored target
       - name: Fetch locked crates
@@ -2966,6 +2977,13 @@ jobs:
         run: cargo build --workspace --bins --locked --offline --no-default-features
         env:
           CI_SEALED_STEP: Build the workspace binaries
+      - name: Record cached source revision
+        if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
+        run: |
+          mkdir -p target
+          git rev-parse HEAD > target/.rust-ci-source-sha
+        env:
+          CI_SEALED_STEP: Record cached source revision
       - name: Save the Cargo cache
         if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
         uses: actions/cache/save@v5
@@ -3260,7 +3278,7 @@ jobs:
         env:
           CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         with:
           path: |
@@ -3273,12 +3291,12 @@ jobs:
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         run: pnpm store prune
         env:
           CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         with:
           path: ${{ steps.store.outputs.path }}
@@ -3345,9 +3363,7 @@ jobs:
           CI_SEALED_STEP: Refresh restored target timestamps
       - name: Invalidate fallback restored target
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: |
-          git ls-files -z | xargs -0 touch -h
-          find . -mindepth 1 \( -name .git -o -name target -o -name node_modules \) -prune -o -type d -exec touch -h {} +
+        run: bash .github/scripts/rust-ci-invalidate-fallback.sh
         env:
           CI_SEALED_STEP: Invalidate fallback restored target
       - name: Fetch locked crates
@@ -3459,6 +3475,13 @@ jobs:
               flush_diagnostics()
               raise SystemExit(doc_code)
           PY
+      - name: Record cached source revision
+        if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
+        run: |
+          mkdir -p target
+          git rev-parse HEAD > target/.rust-ci-source-sha
+        env:
+          CI_SEALED_STEP: Record cached source revision
       - name: Save the Cargo cache
         if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
         uses: actions/cache/save@v5
@@ -3745,9 +3768,7 @@ jobs:
           CI_SEALED_STEP: Refresh restored target timestamps
       - name: Invalidate fallback restored target
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: |
-          git ls-files -z | xargs -0 touch -h
-          find . -mindepth 1 \( -name .git -o -name target -o -name node_modules \) -prune -o -type d -exec touch -h {} +
+        run: bash .github/scripts/rust-ci-invalidate-fallback.sh
         env:
           CI_SEALED_STEP: Invalidate fallback restored target
       - name: Fetch locked crates
@@ -4120,9 +4141,7 @@ jobs:
           CI_SEALED_STEP: Refresh restored target timestamps
       - name: Invalidate fallback restored target
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: |
-          git ls-files -z | xargs -0 touch -h
-          find . -mindepth 1 \( -name .git -o -name target -o -name node_modules \) -prune -o -type d -exec touch -h {} +
+        run: bash .github/scripts/rust-ci-invalidate-fallback.sh
         env:
           CI_SEALED_STEP: Invalidate fallback restored target
       - name: Fetch locked crates
@@ -4237,6 +4256,13 @@ jobs:
           retention-days: 14
         env:
           CI_LOG_PASSPHRASE: ""
+      - name: Record cached source revision
+        if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
+        run: |
+          mkdir -p target
+          git rev-parse HEAD > target/.rust-ci-source-sha
+        env:
+          CI_SEALED_STEP: Record cached source revision
       - name: Save the Cargo cache
         if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
         uses: actions/cache/save@v5
