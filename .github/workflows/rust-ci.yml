@@ -622,9 +622,6 @@ jobs:
         with:
           path: ui/dist
           key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-${{ inputs.sha }}
-          restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-
-            rust-ci-v3-${{ runner.os }}-main-ui-dist-
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Build the board UI
@@ -1670,12 +1667,42 @@ jobs:
             echo "::warning title=Browser gates image::could not pull $BROWSER_GATES_IMAGE; installing on the runner instead."
           fi
           echo "ready=$ready" >> "$GITHUB_OUTPUT"
+      - name: Restore Playwright browsers and system packages
+        id: playwright-cache
+        if: steps.image.outputs.ready != 'true'
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/.cache/playwright-apt
+          key: playwright-${{ runner.os }}-${{ env.ImageOS }}-${{ steps.playwright-version.outputs.version }}-webkit-chromium
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Install WebKit and Chromium
         if: steps.image.outputs.ready != 'true'
         timeout-minutes: 15
-        run: pnpm exec playwright install --with-deps webkit chromium
         env:
+          PLAYWRIGHT_CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
           CI_SEALED_STEP: Install WebKit and Chromium
+        run: |
+          mkdir -p "$HOME/.cache/playwright-apt/partial"
+          printf 'Dir::Cache::Archives "%s";\nAPT::Keep-Downloaded-Packages "true";\n' "$HOME/.cache/playwright-apt" | sudo tee /etc/apt/apt.conf.d/99playwright-archives >/dev/null
+          if ! pnpm exec playwright install --with-deps webkit chromium; then
+            test "$PLAYWRIGHT_CACHE_HIT" = true
+            sudo dpkg -i "$HOME"/.cache/playwright-apt/*.deb
+            pnpm exec playwright install webkit chromium
+          fi
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/playwright-apt"
+      - name: Save Playwright browsers and system packages
+        if: steps.image.outputs.ready != 'true' && steps.playwright-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/.cache/playwright-apt
+          key: ${{ steps.playwright-cache.outputs.cache-primary-key }}
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Run mobile shell tests
         id: mobile-shell
         env:
@@ -1736,9 +1763,7 @@ jobs:
           CI_LOG_PASSPHRASE: ""
   perf-budget:
     name: UI performance budget
-    needs:
-      - ui-build
-      - build
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -2023,9 +2048,6 @@ jobs:
         with:
           path: ui/dist
           key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-${{ inputs.sha }}
-          restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-
-            rust-ci-v3-${{ runner.os }}-main-ui-dist-
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Verify the board UI distribution
@@ -2056,6 +2078,10 @@ jobs:
           CI_LOG_PASSPHRASE: ""
       - name: Verify the Rust server binary
         run: |
+          if [ "${{ steps.cargo-cache.outputs.cache-hit }}" != "true" ]; then
+            echo "the Rust build cache for ${{ inputs.sha }} was not found" >&2
+            exit 1
+          fi
           if [ ! -x target/debug/wardmote ]; then
             echo "the Rust server binary from the build cache is missing" >&2
             exit 1
@@ -2572,9 +2598,6 @@ jobs:
         with:
           path: ui/dist
           key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-${{ inputs.sha }}
-          restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-
-            rust-ci-v3-${{ runner.os }}-main-ui-dist-
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Verify the board UI distribution
@@ -2882,9 +2905,6 @@ jobs:
         with:
           path: ui/dist
           key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-${{ inputs.sha }}
-          restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-
-            rust-ci-v3-${{ runner.os }}-main-ui-dist-
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Verify the board UI distribution
@@ -3276,9 +3296,6 @@ jobs:
         with:
           path: ui/dist
           key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-${{ inputs.sha }}
-          restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-
-            rust-ci-v3-${{ runner.os }}-main-ui-dist-
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Verify the board UI distribution
@@ -3678,9 +3695,6 @@ jobs:
         with:
           path: ui/dist
           key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-${{ inputs.sha }}
-          restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-
-            rust-ci-v3-${{ runner.os }}-main-ui-dist-
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Verify the board UI distribution
