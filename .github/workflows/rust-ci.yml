@@ -682,7 +682,7 @@ jobs:
         id: diag
         if: steps.cargo-cache.outputs.cache-hit == 'true'
         env:
-          CARGO_LOG: cargo::core::compiler::fingerprint=info
+          CARGO_LOG: cargo::core::compiler::fingerprint=trace
           CI_SEALED_STEP: Diagnose cargo freshness
         run: |
           set -uo pipefail
@@ -694,15 +694,12 @@ jobs:
           fi
           cargo build --workspace --bins --locked --offline --no-default-features -vv > "$RUNNER_TEMP/diag-build.log" 2>&1
           rc=$?
-          compiling="$(grep -c '^   Compiling' "$RUNNER_TEMP/diag-build.log" || true)"
-          fresh="$(grep -c '^       Fresh' "$RUNNER_TEMP/diag-build.log" || true)"
-          errs="$(grep -c 'fingerprint error' "$RUNNER_TEMP/diag-build.log" || true)"
-          err="$(grep -m1 'err:' "$RUNNER_TEMP/diag-build.log" || true)"
-          err="$(printf '%s' "$err" | tr -cd 'A-Za-z0-9._-' | cut -c1-200 || true)"
+          dirty="$(grep -m1 '^ *Dirty ' "$RUNNER_TEMP/diag-build.log" || true)"
+          dirty="$(printf '%s' "$dirty" | tr -cd 'A-Za-z0-9._:/(),=-' | cut -c1-260 || true)"
           sample="$(find target/debug/.fingerprint -type f -print -quit 2>/dev/null || true)"
           fpstat="$(stat -c '%y' "$sample" 2>/dev/null | tr -cd '0-9.' || true)"
           srcstat="$(stat -c '%y' Cargo.toml 2>/dev/null | tr -cd '0-9.' || true)"
-          code="fp${fp}n${count}rc${rc}e${errs}_s${srcstat}_f${fpstat}_${err}"
+          code="fp${fp}n${count}rc${rc}_s${srcstat}_f${fpstat}_${dirty}"
           printf 'code=%s\n' "$code" >> "$GITHUB_OUTPUT"
       - name: Record cargo diagnosis
         if: steps.cargo-cache.outputs.cache-hit == 'true'
