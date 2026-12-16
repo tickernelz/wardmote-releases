@@ -697,10 +697,12 @@ jobs:
           compiling="$(grep -c '^   Compiling' "$RUNNER_TEMP/diag-build.log" || true)"
           fresh="$(grep -c '^       Fresh' "$RUNNER_TEMP/diag-build.log" || true)"
           errs="$(grep -c 'fingerprint error' "$RUNNER_TEMP/diag-build.log" || true)"
-          err="$(grep -m1 'err:' "$RUNNER_TEMP/diag-build.log" | tr -cd 'A-Za-z0-9._:/-' | cut -c1-210 || true)"
-          fpstat="$(find target/debug/.fingerprint -type f | head -1 | xargs -r stat -c '%y' | tr -cd '0-9.:-')"
-          srcstat="$(stat -c '%y' Cargo.toml | tr -cd '0-9.:-')"
-          code="fp${fp}n${count}rc${rc}e${errs}_src${srcstat}_fp${fpstat}_${err}"
+          err="$(grep -m1 'err:' "$RUNNER_TEMP/diag-build.log" || true)"
+          err="$(printf '%s' "$err" | tr -cd 'A-Za-z0-9._-' | cut -c1-200 || true)"
+          sample="$(find target/debug/.fingerprint -type f -print -quit 2>/dev/null || true)"
+          fpstat="$(stat -c '%y' "$sample" 2>/dev/null | tr -cd '0-9.' || true)"
+          srcstat="$(stat -c '%y' Cargo.toml 2>/dev/null | tr -cd '0-9.' || true)"
+          code="fp${fp}n${count}rc${rc}e${errs}_s${srcstat}_f${fpstat}_${err}"
           printf 'code=%s\n' "$code" >> "$GITHUB_OUTPUT"
       - name: Record cargo diagnosis
         if: steps.cargo-cache.outputs.cache-hit == 'true'
