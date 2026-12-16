@@ -64,7 +64,10 @@ jobs:
 
           Runs each step with bash -e -o pipefail, writes everything it prints to a log
           file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
-          as the step ends, and prints only the step name, exit code and duration.
+          as the step ends, and prints only the step name, exit code and duration. A
+          failed step that sets CI_SEALED_DIAGNOSTICS also prints allowlisted diagnostic
+          lines (`test target failed: <name> (exit N)` and `test <name> ... FAILED`)
+          from that file; everything else stays sealed.
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
@@ -94,16 +97,51 @@ jobs:
             printf '%s/%03d-%s.log\n' "$log_dir" "$count" "${slug%-}"
           }
 
+          clear_diagnostics() {
+            local file="${CI_SEALED_DIAGNOSTICS:-}"
+            if [ -n "$file" ] && [ -f "$file" ]; then
+              rm -f -- "$file"
+            fi
+          }
+
+          print_diagnostics() {
+            local file="${CI_SEALED_DIAGNOSTICS:-}" line total=0
+            local -a valid=()
+            if [ -z "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ]; then
+              return 0
+            fi
+            while IFS= read -r line || [ -n "$line" ]; do
+              total=$((total + 1))
+              [ "$total" -le 1000 ] || break
+              [ "${#line}" -le 200 ] || continue
+              if [[ "$line" =~ ^test\ target\ failed:\ [A-Za-z0-9_.:-]{1,120}\ \(exit\ [0-9]{1,3}\)$ ]] ||
+                [[ "$line" =~ ^test\ [A-Za-z0-9_.:-]{1,160}(\ - should\ panic)?\ \.\.\.\ FAILED$ ]]; then
+                valid+=("$line")
+              fi
+              [ "${#valid[@]}" -lt 100 ] || break
+            done <"$file"
+            if [ "${#valid[@]}" -gt 0 ]; then
+              printf 'ci-sealed diagnostics:\n'
+              printf '%s\n' "${valid[@]}"
+            fi
+            return 0
+          }
+
           run_step() {
             local script="$1" label log status start
             label="${CI_SEALED_STEP:-${GITHUB_ACTION:-step}}"
             log="$(next_log "$label")"
+            clear_diagnostics
             start=$SECONDS
             env -u CI_LOG_PASSPHRASE GITHUB_STEP_SUMMARY="${log%.log}.summary.md" \
               bash --noprofile --norc -e -o pipefail "$script" </dev/null >"$log" 2>&1
             status=$?
             seal_pending
             printf '%s: exit %d after %ds (output sealed)\n' "$label" "$status" "$((SECONDS - start))"
+            if [ "$status" -ne 0 ]; then
+              print_diagnostics
+            fi
+            clear_diagnostics
             return "$status"
           }
 
@@ -255,7 +293,10 @@ jobs:
 
           Runs each step with bash -e -o pipefail, writes everything it prints to a log
           file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
-          as the step ends, and prints only the step name, exit code and duration.
+          as the step ends, and prints only the step name, exit code and duration. A
+          failed step that sets CI_SEALED_DIAGNOSTICS also prints allowlisted diagnostic
+          lines (`test target failed: <name> (exit N)` and `test <name> ... FAILED`)
+          from that file; everything else stays sealed.
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
@@ -285,16 +326,51 @@ jobs:
             printf '%s/%03d-%s.log\n' "$log_dir" "$count" "${slug%-}"
           }
 
+          clear_diagnostics() {
+            local file="${CI_SEALED_DIAGNOSTICS:-}"
+            if [ -n "$file" ] && [ -f "$file" ]; then
+              rm -f -- "$file"
+            fi
+          }
+
+          print_diagnostics() {
+            local file="${CI_SEALED_DIAGNOSTICS:-}" line total=0
+            local -a valid=()
+            if [ -z "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ]; then
+              return 0
+            fi
+            while IFS= read -r line || [ -n "$line" ]; do
+              total=$((total + 1))
+              [ "$total" -le 1000 ] || break
+              [ "${#line}" -le 200 ] || continue
+              if [[ "$line" =~ ^test\ target\ failed:\ [A-Za-z0-9_.:-]{1,120}\ \(exit\ [0-9]{1,3}\)$ ]] ||
+                [[ "$line" =~ ^test\ [A-Za-z0-9_.:-]{1,160}(\ - should\ panic)?\ \.\.\.\ FAILED$ ]]; then
+                valid+=("$line")
+              fi
+              [ "${#valid[@]}" -lt 100 ] || break
+            done <"$file"
+            if [ "${#valid[@]}" -gt 0 ]; then
+              printf 'ci-sealed diagnostics:\n'
+              printf '%s\n' "${valid[@]}"
+            fi
+            return 0
+          }
+
           run_step() {
             local script="$1" label log status start
             label="${CI_SEALED_STEP:-${GITHUB_ACTION:-step}}"
             log="$(next_log "$label")"
+            clear_diagnostics
             start=$SECONDS
             env -u CI_LOG_PASSPHRASE GITHUB_STEP_SUMMARY="${log%.log}.summary.md" \
               bash --noprofile --norc -e -o pipefail "$script" </dev/null >"$log" 2>&1
             status=$?
             seal_pending
             printf '%s: exit %d after %ds (output sealed)\n' "$label" "$status" "$((SECONDS - start))"
+            if [ "$status" -ne 0 ]; then
+              print_diagnostics
+            fi
+            clear_diagnostics
             return "$status"
           }
 
@@ -513,7 +589,10 @@ jobs:
 
           Runs each step with bash -e -o pipefail, writes everything it prints to a log
           file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
-          as the step ends, and prints only the step name, exit code and duration.
+          as the step ends, and prints only the step name, exit code and duration. A
+          failed step that sets CI_SEALED_DIAGNOSTICS also prints allowlisted diagnostic
+          lines (`test target failed: <name> (exit N)` and `test <name> ... FAILED`)
+          from that file; everything else stays sealed.
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
@@ -543,16 +622,51 @@ jobs:
             printf '%s/%03d-%s.log\n' "$log_dir" "$count" "${slug%-}"
           }
 
+          clear_diagnostics() {
+            local file="${CI_SEALED_DIAGNOSTICS:-}"
+            if [ -n "$file" ] && [ -f "$file" ]; then
+              rm -f -- "$file"
+            fi
+          }
+
+          print_diagnostics() {
+            local file="${CI_SEALED_DIAGNOSTICS:-}" line total=0
+            local -a valid=()
+            if [ -z "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ]; then
+              return 0
+            fi
+            while IFS= read -r line || [ -n "$line" ]; do
+              total=$((total + 1))
+              [ "$total" -le 1000 ] || break
+              [ "${#line}" -le 200 ] || continue
+              if [[ "$line" =~ ^test\ target\ failed:\ [A-Za-z0-9_.:-]{1,120}\ \(exit\ [0-9]{1,3}\)$ ]] ||
+                [[ "$line" =~ ^test\ [A-Za-z0-9_.:-]{1,160}(\ - should\ panic)?\ \.\.\.\ FAILED$ ]]; then
+                valid+=("$line")
+              fi
+              [ "${#valid[@]}" -lt 100 ] || break
+            done <"$file"
+            if [ "${#valid[@]}" -gt 0 ]; then
+              printf 'ci-sealed diagnostics:\n'
+              printf '%s\n' "${valid[@]}"
+            fi
+            return 0
+          }
+
           run_step() {
             local script="$1" label log status start
             label="${CI_SEALED_STEP:-${GITHUB_ACTION:-step}}"
             log="$(next_log "$label")"
+            clear_diagnostics
             start=$SECONDS
             env -u CI_LOG_PASSPHRASE GITHUB_STEP_SUMMARY="${log%.log}.summary.md" \
               bash --noprofile --norc -e -o pipefail "$script" </dev/null >"$log" 2>&1
             status=$?
             seal_pending
             printf '%s: exit %d after %ds (output sealed)\n' "$label" "$status" "$((SECONDS - start))"
+            if [ "$status" -ne 0 ]; then
+              print_diagnostics
+            fi
+            clear_diagnostics
             return "$status"
           }
 
@@ -762,7 +876,10 @@ jobs:
 
           Runs each step with bash -e -o pipefail, writes everything it prints to a log
           file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
-          as the step ends, and prints only the step name, exit code and duration.
+          as the step ends, and prints only the step name, exit code and duration. A
+          failed step that sets CI_SEALED_DIAGNOSTICS also prints allowlisted diagnostic
+          lines (`test target failed: <name> (exit N)` and `test <name> ... FAILED`)
+          from that file; everything else stays sealed.
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
@@ -792,16 +909,51 @@ jobs:
             printf '%s/%03d-%s.log\n' "$log_dir" "$count" "${slug%-}"
           }
 
+          clear_diagnostics() {
+            local file="${CI_SEALED_DIAGNOSTICS:-}"
+            if [ -n "$file" ] && [ -f "$file" ]; then
+              rm -f -- "$file"
+            fi
+          }
+
+          print_diagnostics() {
+            local file="${CI_SEALED_DIAGNOSTICS:-}" line total=0
+            local -a valid=()
+            if [ -z "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ]; then
+              return 0
+            fi
+            while IFS= read -r line || [ -n "$line" ]; do
+              total=$((total + 1))
+              [ "$total" -le 1000 ] || break
+              [ "${#line}" -le 200 ] || continue
+              if [[ "$line" =~ ^test\ target\ failed:\ [A-Za-z0-9_.:-]{1,120}\ \(exit\ [0-9]{1,3}\)$ ]] ||
+                [[ "$line" =~ ^test\ [A-Za-z0-9_.:-]{1,160}(\ - should\ panic)?\ \.\.\.\ FAILED$ ]]; then
+                valid+=("$line")
+              fi
+              [ "${#valid[@]}" -lt 100 ] || break
+            done <"$file"
+            if [ "${#valid[@]}" -gt 0 ]; then
+              printf 'ci-sealed diagnostics:\n'
+              printf '%s\n' "${valid[@]}"
+            fi
+            return 0
+          }
+
           run_step() {
             local script="$1" label log status start
             label="${CI_SEALED_STEP:-${GITHUB_ACTION:-step}}"
             log="$(next_log "$label")"
+            clear_diagnostics
             start=$SECONDS
             env -u CI_LOG_PASSPHRASE GITHUB_STEP_SUMMARY="${log%.log}.summary.md" \
               bash --noprofile --norc -e -o pipefail "$script" </dev/null >"$log" 2>&1
             status=$?
             seal_pending
             printf '%s: exit %d after %ds (output sealed)\n' "$label" "$status" "$((SECONDS - start))"
+            if [ "$status" -ne 0 ]; then
+              print_diagnostics
+            fi
+            clear_diagnostics
             return "$status"
           }
 
@@ -1055,18 +1207,44 @@ jobs:
         env:
           CI_SEALED_STEP: Install PostgreSQL server binaries
       - name: Run the workspace tests
+        env:
+          CI_SEALED_DIAGNOSTICS: ${{ runner.temp }}/rust-test-diagnostics.txt
+          CI_SEALED_STEP: Run the workspace tests
         run: |
           cargo test --workspace --locked --offline --no-default-features --no-run --message-format=json > "$RUNNER_TEMP/rust-test-artifacts.json"
           cargo metadata --format-version=1 --no-deps > "$RUNNER_TEMP/rust-test-metadata.json"
           python3 - <<'PY'
           import json
           import os
+          import re
+          import shlex
           import subprocess
           import sys
           from concurrent.futures import ThreadPoolExecutor
           from pathlib import Path
 
           runner_temp = Path(os.environ["RUNNER_TEMP"])
+          diagnostics_path = Path(os.environ["CI_SEALED_DIAGNOSTICS"]) if os.environ.get("CI_SEALED_DIAGNOSTICS") else None
+          diagnostics = []
+
+          def record_diagnostic(line):
+              if line not in diagnostics:
+                  diagnostics.append(line)
+
+          def record_target_failure(name, code):
+              safe_name = name if re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", name) else "<redacted>"
+              record_diagnostic(f"test target failed: {safe_name} (exit {code})")
+
+          def record_failed_test_lines(output):
+              for raw_line in output.splitlines():
+                  line = raw_line.strip()
+                  if re.fullmatch(r"test [A-Za-z0-9_.:-]{1,160}( - should panic)? \.\.\. FAILED", line):
+                      record_diagnostic(line)
+
+          def flush_diagnostics():
+              if diagnostics_path is not None and diagnostics:
+                  diagnostics_path.write_text("\n".join(diagnostics) + "\n")
+
           metadata = json.loads((runner_temp / "rust-test-metadata.json").read_text())
           package_dir = {package["id"]: str(Path(package["manifest_path"]).parent) for package in metadata["packages"]}
           seen = set()
@@ -1100,13 +1278,25 @@ jobs:
                   if code != 0:
                       failed = True
                       sys.stderr.write(f"test target failed: {name} (exit {code})\n{stdout}{stderr}\n")
+                      record_target_failure(name, code)
+                      record_failed_test_lines(stdout)
+                      record_failed_test_lines(stderr)
           if failed:
+              flush_diagnostics()
               raise SystemExit(1)
           print(f"ran {len(targets)} test executables in parallel")
+          doc_command = "cargo test --workspace --locked --offline --no-default-features --doc"
+          doc_tests = subprocess.run(shlex.split(doc_command), capture_output=True, text=True, errors="replace")
+          sys.stdout.write(doc_tests.stdout)
+          sys.stderr.write(doc_tests.stderr)
+          if doc_tests.returncode != 0:
+              doc_code = doc_tests.returncode if doc_tests.returncode > 0 else 1
+              record_target_failure("doc-tests", doc_code)
+              record_failed_test_lines(doc_tests.stdout)
+              record_failed_test_lines(doc_tests.stderr)
+              flush_diagnostics()
+              raise SystemExit(doc_code)
           PY
-          cargo test --workspace --locked --offline --no-default-features --doc
-        env:
-          CI_SEALED_STEP: Run the workspace tests
       - name: Save the Cargo cache
         if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
         uses: actions/cache/save@v5
@@ -1166,7 +1356,10 @@ jobs:
 
           Runs each step with bash -e -o pipefail, writes everything it prints to a log
           file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
-          as the step ends, and prints only the step name, exit code and duration.
+          as the step ends, and prints only the step name, exit code and duration. A
+          failed step that sets CI_SEALED_DIAGNOSTICS also prints allowlisted diagnostic
+          lines (`test target failed: <name> (exit N)` and `test <name> ... FAILED`)
+          from that file; everything else stays sealed.
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
@@ -1196,16 +1389,51 @@ jobs:
             printf '%s/%03d-%s.log\n' "$log_dir" "$count" "${slug%-}"
           }
 
+          clear_diagnostics() {
+            local file="${CI_SEALED_DIAGNOSTICS:-}"
+            if [ -n "$file" ] && [ -f "$file" ]; then
+              rm -f -- "$file"
+            fi
+          }
+
+          print_diagnostics() {
+            local file="${CI_SEALED_DIAGNOSTICS:-}" line total=0
+            local -a valid=()
+            if [ -z "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ]; then
+              return 0
+            fi
+            while IFS= read -r line || [ -n "$line" ]; do
+              total=$((total + 1))
+              [ "$total" -le 1000 ] || break
+              [ "${#line}" -le 200 ] || continue
+              if [[ "$line" =~ ^test\ target\ failed:\ [A-Za-z0-9_.:-]{1,120}\ \(exit\ [0-9]{1,3}\)$ ]] ||
+                [[ "$line" =~ ^test\ [A-Za-z0-9_.:-]{1,160}(\ - should\ panic)?\ \.\.\.\ FAILED$ ]]; then
+                valid+=("$line")
+              fi
+              [ "${#valid[@]}" -lt 100 ] || break
+            done <"$file"
+            if [ "${#valid[@]}" -gt 0 ]; then
+              printf 'ci-sealed diagnostics:\n'
+              printf '%s\n' "${valid[@]}"
+            fi
+            return 0
+          }
+
           run_step() {
             local script="$1" label log status start
             label="${CI_SEALED_STEP:-${GITHUB_ACTION:-step}}"
             log="$(next_log "$label")"
+            clear_diagnostics
             start=$SECONDS
             env -u CI_LOG_PASSPHRASE GITHUB_STEP_SUMMARY="${log%.log}.summary.md" \
               bash --noprofile --norc -e -o pipefail "$script" </dev/null >"$log" 2>&1
             status=$?
             seal_pending
             printf '%s: exit %d after %ds (output sealed)\n' "$label" "$status" "$((SECONDS - start))"
+            if [ "$status" -ne 0 ]; then
+              print_diagnostics
+            fi
+            clear_diagnostics
             return "$status"
           }
 
@@ -1475,7 +1703,10 @@ jobs:
 
           Runs each step with bash -e -o pipefail, writes everything it prints to a log
           file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
-          as the step ends, and prints only the step name, exit code and duration.
+          as the step ends, and prints only the step name, exit code and duration. A
+          failed step that sets CI_SEALED_DIAGNOSTICS also prints allowlisted diagnostic
+          lines (`test target failed: <name> (exit N)` and `test <name> ... FAILED`)
+          from that file; everything else stays sealed.
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
@@ -1505,16 +1736,51 @@ jobs:
             printf '%s/%03d-%s.log\n' "$log_dir" "$count" "${slug%-}"
           }
 
+          clear_diagnostics() {
+            local file="${CI_SEALED_DIAGNOSTICS:-}"
+            if [ -n "$file" ] && [ -f "$file" ]; then
+              rm -f -- "$file"
+            fi
+          }
+
+          print_diagnostics() {
+            local file="${CI_SEALED_DIAGNOSTICS:-}" line total=0
+            local -a valid=()
+            if [ -z "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ]; then
+              return 0
+            fi
+            while IFS= read -r line || [ -n "$line" ]; do
+              total=$((total + 1))
+              [ "$total" -le 1000 ] || break
+              [ "${#line}" -le 200 ] || continue
+              if [[ "$line" =~ ^test\ target\ failed:\ [A-Za-z0-9_.:-]{1,120}\ \(exit\ [0-9]{1,3}\)$ ]] ||
+                [[ "$line" =~ ^test\ [A-Za-z0-9_.:-]{1,160}(\ - should\ panic)?\ \.\.\.\ FAILED$ ]]; then
+                valid+=("$line")
+              fi
+              [ "${#valid[@]}" -lt 100 ] || break
+            done <"$file"
+            if [ "${#valid[@]}" -gt 0 ]; then
+              printf 'ci-sealed diagnostics:\n'
+              printf '%s\n' "${valid[@]}"
+            fi
+            return 0
+          }
+
           run_step() {
             local script="$1" label log status start
             label="${CI_SEALED_STEP:-${GITHUB_ACTION:-step}}"
             log="$(next_log "$label")"
+            clear_diagnostics
             start=$SECONDS
             env -u CI_LOG_PASSPHRASE GITHUB_STEP_SUMMARY="${log%.log}.summary.md" \
               bash --noprofile --norc -e -o pipefail "$script" </dev/null >"$log" 2>&1
             status=$?
             seal_pending
             printf '%s: exit %d after %ds (output sealed)\n' "$label" "$status" "$((SECONDS - start))"
+            if [ "$status" -ne 0 ]; then
+              print_diagnostics
+            fi
+            clear_diagnostics
             return "$status"
           }
 
