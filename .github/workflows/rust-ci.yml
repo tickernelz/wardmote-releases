@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Source branch the commit belongs to (main saves the Cargo caches)
+        description: Source branch the commit belongs to (caches are scoped to the ref)
         required: true
         type: string
       sha:
@@ -27,6 +27,8 @@ env:
   CARGO_INCREMENTAL: "0"
   RUST_BACKTRACE: "1"
   WM_VERIFY_RECOVERY_REPEAT: "10"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
   CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
 defaults:
   run:
@@ -396,9 +398,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: rust-ci-v1-${{ runner.os }}-check-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-check-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
-            rust-ci-v1-${{ runner.os }}-check-
+            rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-check-
+            rust-ci-v2-${{ runner.os }}-main-check-
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Fetch locked crates
@@ -419,7 +422,7 @@ jobs:
         env:
           CI_SEALED_STEP: Run clippy when the pinned toolchain provides it
       - name: Save the Cargo cache
-        if: ${{ success() && inputs.ref == 'main' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
         uses: actions/cache/save@v5
         with:
           path: |
@@ -448,6 +451,8 @@ jobs:
     name: Rust build
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
     steps:
       - name: Install the sealed step shell
         shell: bash
@@ -625,9 +630,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: rust-ci-v1-${{ runner.os }}-build-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
-            rust-ci-v1-${{ runner.os }}-build-
+            rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-
+            rust-ci-v2-${{ runner.os }}-main-bins-opt1-
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Fetch locked crates
@@ -639,7 +645,7 @@ jobs:
         env:
           CI_SEALED_STEP: Build the workspace binaries
       - name: Save the Cargo cache
-        if: ${{ success() && inputs.ref == 'main' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
         uses: actions/cache/save@v5
         with:
           path: |
@@ -668,6 +674,9 @@ jobs:
     name: Rust tests
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
     steps:
       - name: Install the sealed step shell
         shell: bash
@@ -937,9 +946,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: rust-ci-v1-${{ runner.os }}-test-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-test-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
-            rust-ci-v1-${{ runner.os }}-test-
+            rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-test-opt1-
+            rust-ci-v2-${{ runner.os }}-main-test-opt1-
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Fetch locked crates
@@ -961,11 +971,60 @@ jobs:
         env:
           CI_SEALED_STEP: Install PostgreSQL server binaries
       - name: Run the workspace tests
-        run: cargo test --workspace --locked --offline --no-default-features
+        run: |
+          cargo test --workspace --locked --offline --no-default-features --no-run --message-format=json > "$RUNNER_TEMP/rust-test-artifacts.json"
+          cargo metadata --format-version=1 --no-deps > "$RUNNER_TEMP/rust-test-metadata.json"
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
+
+          runner_temp = Path(os.environ["RUNNER_TEMP"])
+          metadata = json.loads((runner_temp / "rust-test-metadata.json").read_text())
+          package_dir = {package["id"]: str(Path(package["manifest_path"]).parent) for package in metadata["packages"]}
+          seen = set()
+          targets = []
+          for line in (runner_temp / "rust-test-artifacts.json").read_text().splitlines():
+              try:
+                  message = json.loads(line)
+              except ValueError:
+                  continue
+              if message.get("reason") != "compiler-artifact":
+                  continue
+              if not message.get("executable") or not message.get("profile", {}).get("test"):
+                  continue
+              target = message["target"]
+              key = (message["package_id"], target["name"])
+              if key in seen:
+                  continue
+              seen.add(key)
+              targets.append((target["name"], package_dir[message["package_id"]], message["executable"]))
+          if not targets:
+              raise SystemExit("no test executables were reported")
+
+          def run(item):
+              name, cwd, executable = item
+              process = subprocess.run([executable], cwd=cwd, capture_output=True, text=True)
+              return name, process.returncode, process.stdout, process.stderr
+
+          failed = False
+          with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+              for name, code, stdout, stderr in pool.map(run, targets):
+                  if code != 0:
+                      failed = True
+                      sys.stderr.write(f"test target failed: {name} (exit {code})\n{stdout}{stderr}\n")
+          if failed:
+              raise SystemExit(1)
+          print(f"ran {len(targets)} test executables in parallel")
+          PY
+          cargo test --workspace --locked --offline --no-default-features --doc
         env:
           CI_SEALED_STEP: Run the workspace tests
       - name: Save the Cargo cache
-        if: ${{ success() && inputs.ref == 'main' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
         uses: actions/cache/save@v5
         with:
           path: |
@@ -992,8 +1051,11 @@ jobs:
           CI_LOG_PASSPHRASE: ""
   verifier:
     name: Verifier oracles
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
     steps:
       - name: Install the sealed step shell
         shell: bash
@@ -1171,9 +1233,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: rust-ci-v1-${{ runner.os }}-verifier-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
-            rust-ci-v1-${{ runner.os }}-verifier-
+            rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-
+            rust-ci-v2-${{ runner.os }}-main-bins-opt1-
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Fetch locked crates
@@ -1207,22 +1270,37 @@ jobs:
           SOURCE_SHA: ${{ inputs.sha }}
           CI_SEALED_STEP: Record the source inventory
         run: target/debug/wm-verify inventory --source "$SOURCE_SHA" > "$RUNNER_TEMP/verifier-reports/inventory.json"
-      - name: Run the adapter oracle matrix
-        run: target/debug/wm-verify adapters --matrix all --profiles backlog-burst,recovery-crash-matrix --lifetimes cold,warm > "$RUNNER_TEMP/verifier-reports/adapters.json"
+      - name: Run the verifier oracles in parallel
+        run: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+          import sys
+          from concurrent.futures import ThreadPoolExecutor
+
+          commands = [
+              ("adapters", 'target/debug/wm-verify adapters --matrix all --profiles backlog-burst,recovery-crash-matrix --lifetimes cold,warm > "$RUNNER_TEMP/verifier-reports/adapters.json"'),
+              ("integrations", 'target/debug/wm-verify integrations --catalog all --bridge absent,present --cases duplicate,revoked,interrupted,nominal --checkout . > "$RUNNER_TEMP/verifier-reports/integrations.json"'),
+              ("recovery", 'target/debug/wm-verify recovery --repeat "$WM_VERIFY_RECOVERY_REPEAT" --faults all > "$RUNNER_TEMP/verifier-reports/recovery.json"'),
+              ("distribution", 'target/debug/wm-verify distribution --binary "$PWD/target/debug/wardmote" > "$RUNNER_TEMP/verifier-reports/distribution.json"'),
+          ]
+
+          def run(item):
+              name, command = item
+              process = subprocess.run(["bash", "-c", command], capture_output=True, text=True)
+              return name, process.returncode, process.stderr
+
+          failed = False
+          with ThreadPoolExecutor(max_workers=4) as pool:
+              for name, code, stderr in pool.map(run, commands):
+                  if code != 0:
+                      failed = True
+                      sys.stderr.write(f"verifier oracle failed: {name} (exit {code})\n{stderr}\n")
+          if failed:
+              raise SystemExit(1)
+          PY
         env:
-          CI_SEALED_STEP: Run the adapter oracle matrix
-      - name: Reconcile integration contracts
-        run: target/debug/wm-verify integrations --catalog all --bridge absent,present --cases duplicate,revoked,interrupted,nominal --checkout . > "$RUNNER_TEMP/verifier-reports/integrations.json"
-        env:
-          CI_SEALED_STEP: Reconcile integration contracts
-      - name: Run the recovery crash fault matrix
-        run: target/debug/wm-verify recovery --repeat "$WM_VERIFY_RECOVERY_REPEAT" --faults all > "$RUNNER_TEMP/verifier-reports/recovery.json"
-        env:
-          CI_SEALED_STEP: Run the recovery crash fault matrix
-      - name: Run the native distribution oracle
-        run: target/debug/wm-verify distribution --binary "$PWD/target/debug/wardmote" > "$RUNNER_TEMP/verifier-reports/distribution.json"
-        env:
-          CI_SEALED_STEP: Run the native distribution oracle
+          CI_SEALED_STEP: Run the verifier oracles in parallel
       - name: Upload verifier reports (seal)
         if: always()
         shell: bash
@@ -1238,18 +1316,6 @@ jobs:
           path: ${{ runner.temp }}/sealed-artifacts/verifier-1.tar.gz.gpg
           if-no-files-found: ignore
           retention-days: 14
-        env:
-          CI_LOG_PASSPHRASE: ""
-      - name: Save the Cargo cache
-        if: ${{ success() && inputs.ref == 'main' && steps.cargo-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Seal leftover step logs
@@ -1269,6 +1335,7 @@ jobs:
   verifier-predecessor:
     name: Verifier predecessor oracles
     if: ${{ vars.WARDMOTE_RUST_PREDECESSOR_ORACLES == 'true' }}
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -1478,9 +1545,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: rust-ci-v1-${{ runner.os }}-predecessor-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
-            rust-ci-v1-${{ runner.os }}-predecessor-
+            rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-
+            rust-ci-v2-${{ runner.os }}-main-bins-opt1-
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Fetch locked crates
@@ -1497,57 +1565,84 @@ jobs:
             exit 1
           fi
           git worktree add --detach "$PREDECESSOR_CHECKOUT" "$PREDECESSOR_SHA"
+      - name: Restore the predecessor build cache
+        id: predecessor-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ${{ runner.temp }}/predecessor/node_modules
+            ${{ runner.temp }}/predecessor/cli/node_modules
+            ${{ runner.temp }}/predecessor/server/node_modules
+            ${{ runner.temp }}/predecessor/ui/node_modules
+            ${{ runner.temp }}/predecessor/packages/*/node_modules
+            ${{ runner.temp }}/predecessor/server/dist
+            ${{ runner.temp }}/predecessor/server/ui-dist
+            ${{ runner.temp }}/predecessor/ui/dist
+            ${{ runner.temp }}/predecessor/packages/*/dist
+          key: rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-predecessor-tree-49afdc82bcc8e24d413fac005e959d5ff86e2619-v1
+          restore-keys: |
+            rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-predecessor-tree-49afdc82bcc8e24d413fac005e959d5ff86e2619-
+            rust-ci-v2-${{ runner.os }}-main-predecessor-tree-49afdc82bcc8e24d413fac005e959d5ff86e2619-
+        env:
+          CI_LOG_PASSPHRASE: ""
+      - name: Install and build the predecessor checkout
+        if: steps.predecessor-cache.outputs.cache-hit != 'true'
+        env:
+          PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
+          CI_SEALED_STEP: Install and build the predecessor checkout
+        run: |
           cd "$PREDECESSOR_CHECKOUT" || exit 1
           NODE_ENV=development pnpm install --frozen-lockfile --prod=false --ignore-scripts
           pnpm run preflight:workspace-links
           pnpm --filter '@tickernelz/wardmote-server...' --filter '@tickernelz/wardmote-ui...' --filter '!@tickernelz/wardmote-runner' --workspace-concurrency=1 -r build
           cp -rT ui/dist server/ui-dist
       - name: Build the native binary against the predecessor board bundle
+        id: predecessor-build
         env:
           PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
+          CARGO_PROFILE_DEV_OPT_LEVEL: "1"
           CI_SEALED_STEP: Build the native binary against the predecessor board bundle
         run: WARDMOTE_UI_DIST="$PREDECESSOR_CHECKOUT/server/ui-dist" cargo build --workspace --bins --locked --offline --no-default-features
       - name: Prepare the verifier report directory
         run: mkdir -p "$RUNNER_TEMP/verifier-reports"
         env:
           CI_SEALED_STEP: Prepare the verifier report directory
-      - name: Run the migration rehearsal oracle
-        env:
-          PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
-          NATIVE_BINARY: ${{ github.workspace }}/target/debug/wardmote
-          CI_SEALED_STEP: Run the migration rehearsal oracle
-        run: target/debug/wm-verify migrations --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/migrations.json"
-      - name: Run the embedded database oracle
-        env:
-          PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
-          NATIVE_BINARY: ${{ github.workspace }}/target/debug/wardmote
-          CI_SEALED_STEP: Run the embedded database oracle
-        run: target/debug/wm-verify embedded --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/embedded.json"
-      - name: Run the account compatibility oracle
-        env:
-          PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
-          NATIVE_BINARY: ${{ github.workspace }}/target/debug/wardmote
-          CI_SEALED_STEP: Run the account compatibility oracle
-        run: target/debug/wm-verify accounts --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/accounts.json"
-      - name: Run the native service oracle
-        env:
-          PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
-          NATIVE_BINARY: ${{ github.workspace }}/target/debug/wardmote
-          CI_SEALED_STEP: Run the native service oracle
-        run: target/debug/wm-verify native-service --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/native-service.json"
-      - name: Run the substrate rehearsal oracle
+      - name: Run the predecessor oracles in parallel
         env:
           PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
           NATIVE_BINARY: ${{ github.workspace }}/target/debug/wardmote
           WM_VERIFY_SOURCE: ${{ env.PREDECESSOR_SHA }}
-          CI_SEALED_STEP: Run the substrate rehearsal oracle
-        run: target/debug/wm-verify substrate --db embedded,external --fixtures empty,old,current,interrupted --passes 2 --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/substrate.json"
-      - name: Run the service handoff oracle
-        env:
-          PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
-          NATIVE_BINARY: ${{ github.workspace }}/target/debug/wardmote
-          CI_SEALED_STEP: Run the service handoff oracle
-        run: target/debug/wm-verify handoff --db embedded,external --direction forward,reverse,forward --inject every-boundary --binary "$NATIVE_BINARY" --checkout "$PREDECESSOR_CHECKOUT" > "$RUNNER_TEMP/verifier-reports/handoff.json"
+          CI_SEALED_STEP: Run the predecessor oracles in parallel
+        run: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+          import sys
+          from concurrent.futures import ThreadPoolExecutor
+
+          commands = [
+              ("migrations", 'target/debug/wm-verify migrations --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/migrations.json"'),
+              ("embedded", 'target/debug/wm-verify embedded --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/embedded.json"'),
+              ("accounts", 'target/debug/wm-verify accounts --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/accounts.json"'),
+              ("native-service", 'target/debug/wm-verify native-service --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/native-service.json"'),
+              ("substrate", 'target/debug/wm-verify substrate --db embedded,external --fixtures empty,old,current,interrupted --passes 2 --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/substrate.json"'),
+              ("handoff", 'target/debug/wm-verify handoff --db embedded,external --direction forward,reverse,forward --inject every-boundary --binary "$NATIVE_BINARY" --checkout "$PREDECESSOR_CHECKOUT" > "$RUNNER_TEMP/verifier-reports/handoff.json"'),
+          ]
+
+          def run(item):
+              name, command = item
+              process = subprocess.run(["bash", "-c", command], capture_output=True, text=True)
+              return name, process.returncode, process.stderr
+
+          failed = False
+          with ThreadPoolExecutor(max_workers=4) as pool:
+              for name, code, stderr in pool.map(run, commands):
+                  if code != 0:
+                      failed = True
+                      sys.stderr.write(f"predecessor oracle failed: {name} (exit {code})\n{stderr}\n")
+          if failed:
+              raise SystemExit(1)
+          PY
       - name: Upload verifier predecessor reports (seal)
         if: always()
         shell: bash
@@ -1565,16 +1660,21 @@ jobs:
           retention-days: 14
         env:
           CI_LOG_PASSPHRASE: ""
-      - name: Save the Cargo cache
-        if: ${{ success() && inputs.ref == 'main' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+      - name: Save the predecessor build cache
+        if: ${{ success() && steps.predecessor-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
         uses: actions/cache/save@v5
         with:
           path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+            ${{ runner.temp }}/predecessor/node_modules
+            ${{ runner.temp }}/predecessor/cli/node_modules
+            ${{ runner.temp }}/predecessor/server/node_modules
+            ${{ runner.temp }}/predecessor/ui/node_modules
+            ${{ runner.temp }}/predecessor/packages/*/node_modules
+            ${{ runner.temp }}/predecessor/server/dist
+            ${{ runner.temp }}/predecessor/server/ui-dist
+            ${{ runner.temp }}/predecessor/ui/dist
+            ${{ runner.temp }}/predecessor/packages/*/dist
+          key: ${{ steps.predecessor-cache.outputs.cache-primary-key }}
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Seal leftover step logs
