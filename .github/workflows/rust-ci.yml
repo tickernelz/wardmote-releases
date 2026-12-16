@@ -2051,16 +2051,17 @@ jobs:
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Verify the board UI distribution
+        env:
+          SOURCE_SHA: ${{ inputs.sha }}
+          CI_SEALED_STEP: Verify the board UI distribution
         run: |
           if [ "${{ steps.ui-dist-cache.outputs.cache-hit }}" != "true" ]; then
-            echo "the board UI distribution cache for ${{ inputs.sha }} was not found" >&2
+            echo "the board UI distribution cache for $SOURCE_SHA was not found" >&2
             exit 1
           fi
           test -s ui/dist/index.html
           test -s ui/dist/share.html
           find ui/dist -exec touch -h -t 200001010000 {} +
-        env:
-          CI_SEALED_STEP: Verify the board UI distribution
       - name: Restore the Cargo cache
         id: cargo-cache
         uses: actions/cache/restore@v5
@@ -2077,17 +2078,18 @@ jobs:
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Verify the Rust server binary
+        env:
+          SOURCE_SHA: ${{ inputs.sha }}
+          CI_SEALED_STEP: Verify the Rust server binary
         run: |
           if [ "${{ steps.cargo-cache.outputs.cache-hit }}" != "true" ]; then
-            echo "the Rust build cache for ${{ inputs.sha }} was not found" >&2
+            echo "the Rust build cache for $SOURCE_SHA was not found" >&2
             exit 1
           fi
           if [ ! -x target/debug/wardmote ]; then
             echo "the Rust server binary from the build cache is missing" >&2
             exit 1
           fi
-        env:
-          CI_SEALED_STEP: Verify the Rust server binary
       - name: Install PostgreSQL server binaries
         run: |
           pg_bin="$(find /usr/lib/postgresql -path '*/bin/initdb' -type f 2>/dev/null | sort -V | tail -n 1 | xargs -r dirname || true)"
@@ -2103,7 +2105,14 @@ jobs:
         env:
           CI_SEALED_STEP: Install PostgreSQL server binaries
       - name: Check the UI performance budget
+        env:
+          BASE_SHA: ${{ inputs.base }}
+          CI_SEALED_STEP: Check the UI performance budget
         run: |
+          if [ -n "$BASE_SHA" ] && ! printf '%s' "$BASE_SHA" | grep -Eqx '[0-9a-f]{40}'; then
+            echo "--locked-main-sha must be a full 40-character commit sha" >&2
+            exit 1
+          fi
           report_dir="$RUNNER_TEMP/ui-perf"
           node scripts/measure-ui-perf.mjs \
             --binary "$PWD/target/debug/wardmote" \
@@ -2113,10 +2122,8 @@ jobs:
             --runs 3 \
             --api-samples 10 \
             --budget tests/perf/ui/budget.json \
-            --locked-main-sha "${{ inputs.base }}" \
+            --locked-main-sha "$BASE_SHA" \
             --out "$report_dir"
-        env:
-          CI_SEALED_STEP: Check the UI performance budget
       - name: Upload the UI performance report (seal)
         if: always()
         shell: bash
@@ -2602,16 +2609,17 @@ jobs:
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Verify the board UI distribution
+        env:
+          SOURCE_SHA: ${{ inputs.sha }}
+          CI_SEALED_STEP: Verify the board UI distribution
         run: |
           if [ "${{ steps.ui-dist-cache.outputs.cache-hit }}" != "true" ]; then
-            echo "the board UI distribution cache for ${{ inputs.sha }} was not found" >&2
+            echo "the board UI distribution cache for $SOURCE_SHA was not found" >&2
             exit 1
           fi
           test -s ui/dist/index.html
           test -s ui/dist/share.html
           find ui/dist -exec touch -h -t 200001010000 {} +
-        env:
-          CI_SEALED_STEP: Verify the board UI distribution
       - name: Restore the Cargo cache
         id: cargo-cache
         uses: actions/cache/restore@v5
@@ -2909,16 +2917,17 @@ jobs:
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Verify the board UI distribution
+        env:
+          SOURCE_SHA: ${{ inputs.sha }}
+          CI_SEALED_STEP: Verify the board UI distribution
         run: |
           if [ "${{ steps.ui-dist-cache.outputs.cache-hit }}" != "true" ]; then
-            echo "the board UI distribution cache for ${{ inputs.sha }} was not found" >&2
+            echo "the board UI distribution cache for $SOURCE_SHA was not found" >&2
             exit 1
           fi
           test -s ui/dist/index.html
           test -s ui/dist/share.html
           find ui/dist -exec touch -h -t 200001010000 {} +
-        env:
-          CI_SEALED_STEP: Verify the board UI distribution
       - name: Restore the Cargo cache
         id: cargo-cache
         uses: actions/cache/restore@v5
@@ -3300,16 +3309,17 @@ jobs:
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Verify the board UI distribution
+        env:
+          SOURCE_SHA: ${{ inputs.sha }}
+          CI_SEALED_STEP: Verify the board UI distribution
         run: |
           if [ "${{ steps.ui-dist-cache.outputs.cache-hit }}" != "true" ]; then
-            echo "the board UI distribution cache for ${{ inputs.sha }} was not found" >&2
+            echo "the board UI distribution cache for $SOURCE_SHA was not found" >&2
             exit 1
           fi
           test -s ui/dist/index.html
           test -s ui/dist/share.html
           find ui/dist -exec touch -h -t 200001010000 {} +
-        env:
-          CI_SEALED_STEP: Verify the board UI distribution
       - name: Restore the Cargo cache
         id: cargo-cache
         uses: actions/cache/restore@v5
@@ -3699,16 +3709,17 @@ jobs:
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Verify the board UI distribution
+        env:
+          SOURCE_SHA: ${{ inputs.sha }}
+          CI_SEALED_STEP: Verify the board UI distribution
         run: |
           if [ "${{ steps.ui-dist-cache.outputs.cache-hit }}" != "true" ]; then
-            echo "the board UI distribution cache for ${{ inputs.sha }} was not found" >&2
+            echo "the board UI distribution cache for $SOURCE_SHA was not found" >&2
             exit 1
           fi
           test -s ui/dist/index.html
           test -s ui/dist/share.html
           find ui/dist -exec touch -h -t 200001010000 {} +
-        env:
-          CI_SEALED_STEP: Verify the board UI distribution
       - name: Restore the Cargo cache
         id: cargo-cache
         uses: actions/cache/restore@v5
