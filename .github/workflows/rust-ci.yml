@@ -3839,7 +3839,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      PREDECESSOR_SHA: 49afdc82bcc8e24d413fac005e959d5ff86e2619
+      PREDECESSOR_SHA: 164fa9e25aa53ffd942196c3717fb6dbd1b3230e
     steps:
       - name: Install the sealed step shell
         shell: bash
@@ -4145,10 +4145,10 @@ jobs:
             ${{ runner.temp }}/predecessor/ui/dist
             ${{ runner.temp }}/predecessor/packages/*/dist
             ${{ runner.temp }}/predecessor/packages/*/*/dist
-          key: rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-predecessor-tree-49afdc82bcc8e24d413fac005e959d5ff86e2619-v1
+          key: rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-predecessor-tree-164fa9e25aa53ffd942196c3717fb6dbd1b3230e-v1
           restore-keys: |
-            rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-predecessor-tree-49afdc82bcc8e24d413fac005e959d5ff86e2619-
-            rust-ci-v2-${{ runner.os }}-main-predecessor-tree-49afdc82bcc8e24d413fac005e959d5ff86e2619-
+            rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-predecessor-tree-164fa9e25aa53ffd942196c3717fb6dbd1b3230e-
+            rust-ci-v2-${{ runner.os }}-main-predecessor-tree-164fa9e25aa53ffd942196c3717fb6dbd1b3230e-
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Install and build the predecessor checkout
