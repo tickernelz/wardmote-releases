@@ -61,6 +61,7 @@ jobs:
             ci-sealed <script>      Run a workflow step script with its output sealed.
             ci-sealed --seal-pending
             ci-sealed --seal-artifact
+            ci-sealed --unseal-artifact
 
           Runs each step with bash -e -o pipefail, writes everything it prints to a log
           file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
@@ -71,6 +72,8 @@ jobs:
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
+          --unseal-artifact decrypts every .gpg tarball under CI_SEALED_FROM and unpacks it
+          into the workspace, restoring the paths --seal-artifact packed.
           EOF
           }
 
@@ -172,6 +175,23 @@ jobs:
             printf '%s: sealed\n' "$name"
           }
 
+          unseal_artifact() {
+            local from="${CI_SEALED_FROM:-}" file log status count=0
+            [ -n "$from" ] || die "CI_SEALED_FROM is empty."
+            log="$(next_log "unseal-$(basename "$from")")"
+            while IFS= read -r -d '' file; do
+              gpg --batch --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<<"$passphrase" 2>>"$log" |
+                tar -xzf - --no-same-owner -C "${GITHUB_WORKSPACE:-$PWD}" 2>>"$log"
+              status=$?
+              [ "$status" -eq 0 ] || break
+              count=$((count + 1))
+            done < <(find "$from" -type f -name '*.gpg' -print0 | sort -z)
+            seal_pending
+            [ "${status:-0}" -eq 0 ] || die "could not unseal an artifact from $(basename "$from")."
+            [ "$count" -gt 0 ] || die "no sealed artifact under $(basename "$from")."
+            printf '%s: unsealed %d artifact(s)\n' "$(basename "$from")" "$count"
+          }
+
           case "${1:-}" in
             -h | --help)
               usage
@@ -190,6 +210,7 @@ jobs:
           case "$1" in
             --seal-pending) seal_pending ;;
             --seal-artifact) seal_artifact ;;
+            --unseal-artifact) unseal_artifact ;;
             -*) die "unknown option $1" ;;
             *) run_step "$1" ;;
           esac
@@ -366,6 +387,7 @@ jobs:
             ci-sealed <script>      Run a workflow step script with its output sealed.
             ci-sealed --seal-pending
             ci-sealed --seal-artifact
+            ci-sealed --unseal-artifact
 
           Runs each step with bash -e -o pipefail, writes everything it prints to a log
           file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
@@ -376,6 +398,8 @@ jobs:
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
+          --unseal-artifact decrypts every .gpg tarball under CI_SEALED_FROM and unpacks it
+          into the workspace, restoring the paths --seal-artifact packed.
           EOF
           }
 
@@ -477,6 +501,23 @@ jobs:
             printf '%s: sealed\n' "$name"
           }
 
+          unseal_artifact() {
+            local from="${CI_SEALED_FROM:-}" file log status count=0
+            [ -n "$from" ] || die "CI_SEALED_FROM is empty."
+            log="$(next_log "unseal-$(basename "$from")")"
+            while IFS= read -r -d '' file; do
+              gpg --batch --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<<"$passphrase" 2>>"$log" |
+                tar -xzf - --no-same-owner -C "${GITHUB_WORKSPACE:-$PWD}" 2>>"$log"
+              status=$?
+              [ "$status" -eq 0 ] || break
+              count=$((count + 1))
+            done < <(find "$from" -type f -name '*.gpg' -print0 | sort -z)
+            seal_pending
+            [ "${status:-0}" -eq 0 ] || die "could not unseal an artifact from $(basename "$from")."
+            [ "$count" -gt 0 ] || die "no sealed artifact under $(basename "$from")."
+            printf '%s: unsealed %d artifact(s)\n' "$(basename "$from")" "$count"
+          }
+
           case "${1:-}" in
             -h | --help)
               usage
@@ -495,6 +536,7 @@ jobs:
           case "$1" in
             --seal-pending) seal_pending ;;
             --seal-artifact) seal_artifact ;;
+            --unseal-artifact) unseal_artifact ;;
             -*) die "unknown option $1" ;;
             *) run_step "$1" ;;
           esac
@@ -640,6 +682,22 @@ jobs:
           find ui/dist -exec touch -h -t 200001010000 {} +
         env:
           CI_SEALED_STEP: Validate the board UI distribution
+      - name: Upload the board UI distribution (seal)
+        shell: bash
+        env:
+          CI_SEALED_ARTIFACT: ui-build-1.tar.gz.gpg
+          CI_SEALED_PATHS: ui/dist
+        run: ci-sealed --seal-artifact
+      - name: Upload the board UI distribution
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-dist
+          path: ${{ runner.temp }}/sealed-artifacts/ui-build-1.tar.gz.gpg
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Save the board UI cache
         if: ${{ success() && steps.ui-dist-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
         uses: actions/cache/save@v6
@@ -708,6 +766,7 @@ jobs:
             ci-sealed <script>      Run a workflow step script with its output sealed.
             ci-sealed --seal-pending
             ci-sealed --seal-artifact
+            ci-sealed --unseal-artifact
 
           Runs each step with bash -e -o pipefail, writes everything it prints to a log
           file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
@@ -718,6 +777,8 @@ jobs:
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
+          --unseal-artifact decrypts every .gpg tarball under CI_SEALED_FROM and unpacks it
+          into the workspace, restoring the paths --seal-artifact packed.
           EOF
           }
 
@@ -819,6 +880,23 @@ jobs:
             printf '%s: sealed\n' "$name"
           }
 
+          unseal_artifact() {
+            local from="${CI_SEALED_FROM:-}" file log status count=0
+            [ -n "$from" ] || die "CI_SEALED_FROM is empty."
+            log="$(next_log "unseal-$(basename "$from")")"
+            while IFS= read -r -d '' file; do
+              gpg --batch --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<<"$passphrase" 2>>"$log" |
+                tar -xzf - --no-same-owner -C "${GITHUB_WORKSPACE:-$PWD}" 2>>"$log"
+              status=$?
+              [ "$status" -eq 0 ] || break
+              count=$((count + 1))
+            done < <(find "$from" -type f -name '*.gpg' -print0 | sort -z)
+            seal_pending
+            [ "${status:-0}" -eq 0 ] || die "could not unseal an artifact from $(basename "$from")."
+            [ "$count" -gt 0 ] || die "no sealed artifact under $(basename "$from")."
+            printf '%s: unsealed %d artifact(s)\n' "$(basename "$from")" "$count"
+          }
+
           case "${1:-}" in
             -h | --help)
               usage
@@ -837,6 +915,7 @@ jobs:
           case "$1" in
             --seal-pending) seal_pending ;;
             --seal-artifact) seal_artifact ;;
+            --unseal-artifact) unseal_artifact ;;
             -*) die "unknown option $1" ;;
             *) run_step "$1" ;;
           esac
@@ -1059,6 +1138,7 @@ jobs:
             ci-sealed <script>      Run a workflow step script with its output sealed.
             ci-sealed --seal-pending
             ci-sealed --seal-artifact
+            ci-sealed --unseal-artifact
 
           Runs each step with bash -e -o pipefail, writes everything it prints to a log
           file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
@@ -1069,6 +1149,8 @@ jobs:
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
+          --unseal-artifact decrypts every .gpg tarball under CI_SEALED_FROM and unpacks it
+          into the workspace, restoring the paths --seal-artifact packed.
           EOF
           }
 
@@ -1170,6 +1252,23 @@ jobs:
             printf '%s: sealed\n' "$name"
           }
 
+          unseal_artifact() {
+            local from="${CI_SEALED_FROM:-}" file log status count=0
+            [ -n "$from" ] || die "CI_SEALED_FROM is empty."
+            log="$(next_log "unseal-$(basename "$from")")"
+            while IFS= read -r -d '' file; do
+              gpg --batch --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<<"$passphrase" 2>>"$log" |
+                tar -xzf - --no-same-owner -C "${GITHUB_WORKSPACE:-$PWD}" 2>>"$log"
+              status=$?
+              [ "$status" -eq 0 ] || break
+              count=$((count + 1))
+            done < <(find "$from" -type f -name '*.gpg' -print0 | sort -z)
+            seal_pending
+            [ "${status:-0}" -eq 0 ] || die "could not unseal an artifact from $(basename "$from")."
+            [ "$count" -gt 0 ] || die "no sealed artifact under $(basename "$from")."
+            printf '%s: unsealed %d artifact(s)\n' "$(basename "$from")" "$count"
+          }
+
           case "${1:-}" in
             -h | --help)
               usage
@@ -1188,6 +1287,7 @@ jobs:
           case "$1" in
             --seal-pending) seal_pending ;;
             --seal-artifact) seal_artifact ;;
+            --unseal-artifact) unseal_artifact ;;
             -*) die "unknown option $1" ;;
             *) run_step "$1" ;;
           esac
@@ -1446,6 +1546,7 @@ jobs:
             ci-sealed <script>      Run a workflow step script with its output sealed.
             ci-sealed --seal-pending
             ci-sealed --seal-artifact
+            ci-sealed --unseal-artifact
 
           Runs each step with bash -e -o pipefail, writes everything it prints to a log
           file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
@@ -1456,6 +1557,8 @@ jobs:
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
+          --unseal-artifact decrypts every .gpg tarball under CI_SEALED_FROM and unpacks it
+          into the workspace, restoring the paths --seal-artifact packed.
           EOF
           }
 
@@ -1557,6 +1660,23 @@ jobs:
             printf '%s: sealed\n' "$name"
           }
 
+          unseal_artifact() {
+            local from="${CI_SEALED_FROM:-}" file log status count=0
+            [ -n "$from" ] || die "CI_SEALED_FROM is empty."
+            log="$(next_log "unseal-$(basename "$from")")"
+            while IFS= read -r -d '' file; do
+              gpg --batch --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<<"$passphrase" 2>>"$log" |
+                tar -xzf - --no-same-owner -C "${GITHUB_WORKSPACE:-$PWD}" 2>>"$log"
+              status=$?
+              [ "$status" -eq 0 ] || break
+              count=$((count + 1))
+            done < <(find "$from" -type f -name '*.gpg' -print0 | sort -z)
+            seal_pending
+            [ "${status:-0}" -eq 0 ] || die "could not unseal an artifact from $(basename "$from")."
+            [ "$count" -gt 0 ] || die "no sealed artifact under $(basename "$from")."
+            printf '%s: unsealed %d artifact(s)\n' "$(basename "$from")" "$count"
+          }
+
           case "${1:-}" in
             -h | --help)
               usage
@@ -1575,6 +1695,7 @@ jobs:
           case "$1" in
             --seal-pending) seal_pending ;;
             --seal-artifact) seal_artifact ;;
+            --unseal-artifact) unseal_artifact ;;
             -*) die "unknown option $1" ;;
             *) run_step "$1" ;;
           esac
@@ -1875,6 +1996,7 @@ jobs:
             ci-sealed <script>      Run a workflow step script with its output sealed.
             ci-sealed --seal-pending
             ci-sealed --seal-artifact
+            ci-sealed --unseal-artifact
 
           Runs each step with bash -e -o pipefail, writes everything it prints to a log
           file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
@@ -1885,6 +2007,8 @@ jobs:
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
+          --unseal-artifact decrypts every .gpg tarball under CI_SEALED_FROM and unpacks it
+          into the workspace, restoring the paths --seal-artifact packed.
           EOF
           }
 
@@ -1986,6 +2110,23 @@ jobs:
             printf '%s: sealed\n' "$name"
           }
 
+          unseal_artifact() {
+            local from="${CI_SEALED_FROM:-}" file log status count=0
+            [ -n "$from" ] || die "CI_SEALED_FROM is empty."
+            log="$(next_log "unseal-$(basename "$from")")"
+            while IFS= read -r -d '' file; do
+              gpg --batch --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<<"$passphrase" 2>>"$log" |
+                tar -xzf - --no-same-owner -C "${GITHUB_WORKSPACE:-$PWD}" 2>>"$log"
+              status=$?
+              [ "$status" -eq 0 ] || break
+              count=$((count + 1))
+            done < <(find "$from" -type f -name '*.gpg' -print0 | sort -z)
+            seal_pending
+            [ "${status:-0}" -eq 0 ] || die "could not unseal an artifact from $(basename "$from")."
+            [ "$count" -gt 0 ] || die "no sealed artifact under $(basename "$from")."
+            printf '%s: unsealed %d artifact(s)\n' "$(basename "$from")" "$count"
+          }
+
           case "${1:-}" in
             -h | --help)
               usage
@@ -2004,6 +2145,7 @@ jobs:
           case "$1" in
             --seal-pending) seal_pending ;;
             --seal-artifact) seal_artifact ;;
+            --unseal-artifact) unseal_artifact ;;
             -*) die "unknown option $1" ;;
             *) run_step "$1" ;;
           esac
@@ -2128,24 +2270,27 @@ jobs:
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
         env:
           CI_LOG_PASSPHRASE: ""
-      - name: Restore the board UI distribution
-        id: ui-dist-cache
-        uses: actions/cache/restore@v6
+      - name: Download the board UI distribution
+        uses: actions/download-artifact@v7
         with:
-          path: ui/dist
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-${{ inputs.sha }}
+          name: ui-dist
+          path: ${{ runner.temp }}/sealed-downloads/ui-dist
         env:
           CI_LOG_PASSPHRASE: ""
+      - name: Download the board UI distribution (unseal)
+        shell: bash
+        env:
+          CI_SEALED_FROM: ${{ runner.temp }}/sealed-downloads/ui-dist
+        run: ci-sealed --unseal-artifact
       - name: Verify the board UI distribution
         env:
           SOURCE_SHA: ${{ inputs.sha }}
           CI_SEALED_STEP: Verify the board UI distribution
         run: |
-          if [ "${{ steps.ui-dist-cache.outputs.cache-hit }}" != "true" ]; then
-            echo "the board UI distribution cache for $SOURCE_SHA was not found" >&2
+          if ! test -s ui/dist/index.html; then
+            echo "the board UI distribution for $SOURCE_SHA was not downloaded" >&2
             exit 1
           fi
-          test -s ui/dist/index.html
           test -s ui/dist/share.html
           find ui/dist -exec touch -h -t 200001010000 {} +
       - name: Restore the Rust server binaries
@@ -2306,6 +2451,7 @@ jobs:
             ci-sealed <script>      Run a workflow step script with its output sealed.
             ci-sealed --seal-pending
             ci-sealed --seal-artifact
+            ci-sealed --unseal-artifact
 
           Runs each step with bash -e -o pipefail, writes everything it prints to a log
           file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
@@ -2316,6 +2462,8 @@ jobs:
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
+          --unseal-artifact decrypts every .gpg tarball under CI_SEALED_FROM and unpacks it
+          into the workspace, restoring the paths --seal-artifact packed.
           EOF
           }
 
@@ -2417,6 +2565,23 @@ jobs:
             printf '%s: sealed\n' "$name"
           }
 
+          unseal_artifact() {
+            local from="${CI_SEALED_FROM:-}" file log status count=0
+            [ -n "$from" ] || die "CI_SEALED_FROM is empty."
+            log="$(next_log "unseal-$(basename "$from")")"
+            while IFS= read -r -d '' file; do
+              gpg --batch --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<<"$passphrase" 2>>"$log" |
+                tar -xzf - --no-same-owner -C "${GITHUB_WORKSPACE:-$PWD}" 2>>"$log"
+              status=$?
+              [ "$status" -eq 0 ] || break
+              count=$((count + 1))
+            done < <(find "$from" -type f -name '*.gpg' -print0 | sort -z)
+            seal_pending
+            [ "${status:-0}" -eq 0 ] || die "could not unseal an artifact from $(basename "$from")."
+            [ "$count" -gt 0 ] || die "no sealed artifact under $(basename "$from")."
+            printf '%s: unsealed %d artifact(s)\n' "$(basename "$from")" "$count"
+          }
+
           case "${1:-}" in
             -h | --help)
               usage
@@ -2435,6 +2600,7 @@ jobs:
           case "$1" in
             --seal-pending) seal_pending ;;
             --seal-artifact) seal_artifact ;;
+            --unseal-artifact) unseal_artifact ;;
             -*) die "unknown option $1" ;;
             *) run_step "$1" ;;
           esac
@@ -2539,6 +2705,7 @@ jobs:
             ci-sealed <script>      Run a workflow step script with its output sealed.
             ci-sealed --seal-pending
             ci-sealed --seal-artifact
+            ci-sealed --unseal-artifact
 
           Runs each step with bash -e -o pipefail, writes everything it prints to a log
           file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
@@ -2549,6 +2716,8 @@ jobs:
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
+          --unseal-artifact decrypts every .gpg tarball under CI_SEALED_FROM and unpacks it
+          into the workspace, restoring the paths --seal-artifact packed.
           EOF
           }
 
@@ -2650,6 +2819,23 @@ jobs:
             printf '%s: sealed\n' "$name"
           }
 
+          unseal_artifact() {
+            local from="${CI_SEALED_FROM:-}" file log status count=0
+            [ -n "$from" ] || die "CI_SEALED_FROM is empty."
+            log="$(next_log "unseal-$(basename "$from")")"
+            while IFS= read -r -d '' file; do
+              gpg --batch --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<<"$passphrase" 2>>"$log" |
+                tar -xzf - --no-same-owner -C "${GITHUB_WORKSPACE:-$PWD}" 2>>"$log"
+              status=$?
+              [ "$status" -eq 0 ] || break
+              count=$((count + 1))
+            done < <(find "$from" -type f -name '*.gpg' -print0 | sort -z)
+            seal_pending
+            [ "${status:-0}" -eq 0 ] || die "could not unseal an artifact from $(basename "$from")."
+            [ "$count" -gt 0 ] || die "no sealed artifact under $(basename "$from")."
+            printf '%s: unsealed %d artifact(s)\n' "$(basename "$from")" "$count"
+          }
+
           case "${1:-}" in
             -h | --help)
               usage
@@ -2668,6 +2854,7 @@ jobs:
           case "$1" in
             --seal-pending) seal_pending ;;
             --seal-artifact) seal_artifact ;;
+            --unseal-artifact) unseal_artifact ;;
             -*) die "unknown option $1" ;;
             *) run_step "$1" ;;
           esac
@@ -2725,24 +2912,27 @@ jobs:
           cargo --version
         env:
           CI_SEALED_STEP: Set up the pinned Rust toolchain
-      - name: Restore the board UI distribution
-        id: ui-dist-cache
-        uses: actions/cache/restore@v6
+      - name: Download the board UI distribution
+        uses: actions/download-artifact@v7
         with:
-          path: ui/dist
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-${{ inputs.sha }}
+          name: ui-dist
+          path: ${{ runner.temp }}/sealed-downloads/ui-dist
         env:
           CI_LOG_PASSPHRASE: ""
+      - name: Download the board UI distribution (unseal)
+        shell: bash
+        env:
+          CI_SEALED_FROM: ${{ runner.temp }}/sealed-downloads/ui-dist
+        run: ci-sealed --unseal-artifact
       - name: Verify the board UI distribution
         env:
           SOURCE_SHA: ${{ inputs.sha }}
           CI_SEALED_STEP: Verify the board UI distribution
         run: |
-          if [ "${{ steps.ui-dist-cache.outputs.cache-hit }}" != "true" ]; then
-            echo "the board UI distribution cache for $SOURCE_SHA was not found" >&2
+          if ! test -s ui/dist/index.html; then
+            echo "the board UI distribution for $SOURCE_SHA was not downloaded" >&2
             exit 1
           fi
-          test -s ui/dist/index.html
           test -s ui/dist/share.html
           find ui/dist -exec touch -h -t 200001010000 {} +
       - name: Restore the Cargo cache
@@ -2854,6 +3044,7 @@ jobs:
             ci-sealed <script>      Run a workflow step script with its output sealed.
             ci-sealed --seal-pending
             ci-sealed --seal-artifact
+            ci-sealed --unseal-artifact
 
           Runs each step with bash -e -o pipefail, writes everything it prints to a log
           file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
@@ -2864,6 +3055,8 @@ jobs:
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
+          --unseal-artifact decrypts every .gpg tarball under CI_SEALED_FROM and unpacks it
+          into the workspace, restoring the paths --seal-artifact packed.
           EOF
           }
 
@@ -2965,6 +3158,23 @@ jobs:
             printf '%s: sealed\n' "$name"
           }
 
+          unseal_artifact() {
+            local from="${CI_SEALED_FROM:-}" file log status count=0
+            [ -n "$from" ] || die "CI_SEALED_FROM is empty."
+            log="$(next_log "unseal-$(basename "$from")")"
+            while IFS= read -r -d '' file; do
+              gpg --batch --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<<"$passphrase" 2>>"$log" |
+                tar -xzf - --no-same-owner -C "${GITHUB_WORKSPACE:-$PWD}" 2>>"$log"
+              status=$?
+              [ "$status" -eq 0 ] || break
+              count=$((count + 1))
+            done < <(find "$from" -type f -name '*.gpg' -print0 | sort -z)
+            seal_pending
+            [ "${status:-0}" -eq 0 ] || die "could not unseal an artifact from $(basename "$from")."
+            [ "$count" -gt 0 ] || die "no sealed artifact under $(basename "$from")."
+            printf '%s: unsealed %d artifact(s)\n' "$(basename "$from")" "$count"
+          }
+
           case "${1:-}" in
             -h | --help)
               usage
@@ -2983,6 +3193,7 @@ jobs:
           case "$1" in
             --seal-pending) seal_pending ;;
             --seal-artifact) seal_artifact ;;
+            --unseal-artifact) unseal_artifact ;;
             -*) die "unknown option $1" ;;
             *) run_step "$1" ;;
           esac
@@ -3039,24 +3250,27 @@ jobs:
           cargo --version
         env:
           CI_SEALED_STEP: Set up the pinned Rust toolchain
-      - name: Restore the board UI distribution
-        id: ui-dist-cache
-        uses: actions/cache/restore@v6
+      - name: Download the board UI distribution
+        uses: actions/download-artifact@v7
         with:
-          path: ui/dist
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-${{ inputs.sha }}
+          name: ui-dist
+          path: ${{ runner.temp }}/sealed-downloads/ui-dist
         env:
           CI_LOG_PASSPHRASE: ""
+      - name: Download the board UI distribution (unseal)
+        shell: bash
+        env:
+          CI_SEALED_FROM: ${{ runner.temp }}/sealed-downloads/ui-dist
+        run: ci-sealed --unseal-artifact
       - name: Verify the board UI distribution
         env:
           SOURCE_SHA: ${{ inputs.sha }}
           CI_SEALED_STEP: Verify the board UI distribution
         run: |
-          if [ "${{ steps.ui-dist-cache.outputs.cache-hit }}" != "true" ]; then
-            echo "the board UI distribution cache for $SOURCE_SHA was not found" >&2
+          if ! test -s ui/dist/index.html; then
+            echo "the board UI distribution for $SOURCE_SHA was not downloaded" >&2
             exit 1
           fi
-          test -s ui/dist/index.html
           test -s ui/dist/share.html
           find ui/dist -exec touch -h -t 200001010000 {} +
       - name: Restore the Cargo cache
@@ -3177,6 +3391,7 @@ jobs:
             ci-sealed <script>      Run a workflow step script with its output sealed.
             ci-sealed --seal-pending
             ci-sealed --seal-artifact
+            ci-sealed --unseal-artifact
 
           Runs each step with bash -e -o pipefail, writes everything it prints to a log
           file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
@@ -3187,6 +3402,8 @@ jobs:
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
+          --unseal-artifact decrypts every .gpg tarball under CI_SEALED_FROM and unpacks it
+          into the workspace, restoring the paths --seal-artifact packed.
           EOF
           }
 
@@ -3288,6 +3505,23 @@ jobs:
             printf '%s: sealed\n' "$name"
           }
 
+          unseal_artifact() {
+            local from="${CI_SEALED_FROM:-}" file log status count=0
+            [ -n "$from" ] || die "CI_SEALED_FROM is empty."
+            log="$(next_log "unseal-$(basename "$from")")"
+            while IFS= read -r -d '' file; do
+              gpg --batch --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<<"$passphrase" 2>>"$log" |
+                tar -xzf - --no-same-owner -C "${GITHUB_WORKSPACE:-$PWD}" 2>>"$log"
+              status=$?
+              [ "$status" -eq 0 ] || break
+              count=$((count + 1))
+            done < <(find "$from" -type f -name '*.gpg' -print0 | sort -z)
+            seal_pending
+            [ "${status:-0}" -eq 0 ] || die "could not unseal an artifact from $(basename "$from")."
+            [ "$count" -gt 0 ] || die "no sealed artifact under $(basename "$from")."
+            printf '%s: unsealed %d artifact(s)\n' "$(basename "$from")" "$count"
+          }
+
           case "${1:-}" in
             -h | --help)
               usage
@@ -3306,6 +3540,7 @@ jobs:
           case "$1" in
             --seal-pending) seal_pending ;;
             --seal-artifact) seal_artifact ;;
+            --unseal-artifact) unseal_artifact ;;
             -*) die "unknown option $1" ;;
             *) run_step "$1" ;;
           esac
@@ -3454,24 +3689,27 @@ jobs:
           cargo --version
         env:
           CI_SEALED_STEP: Set up the pinned Rust toolchain
-      - name: Restore the board UI distribution
-        id: ui-dist-cache
-        uses: actions/cache/restore@v6
+      - name: Download the board UI distribution
+        uses: actions/download-artifact@v7
         with:
-          path: ui/dist
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-${{ inputs.sha }}
+          name: ui-dist
+          path: ${{ runner.temp }}/sealed-downloads/ui-dist
         env:
           CI_LOG_PASSPHRASE: ""
+      - name: Download the board UI distribution (unseal)
+        shell: bash
+        env:
+          CI_SEALED_FROM: ${{ runner.temp }}/sealed-downloads/ui-dist
+        run: ci-sealed --unseal-artifact
       - name: Verify the board UI distribution
         env:
           SOURCE_SHA: ${{ inputs.sha }}
           CI_SEALED_STEP: Verify the board UI distribution
         run: |
-          if [ "${{ steps.ui-dist-cache.outputs.cache-hit }}" != "true" ]; then
-            echo "the board UI distribution cache for $SOURCE_SHA was not found" >&2
+          if ! test -s ui/dist/index.html; then
+            echo "the board UI distribution for $SOURCE_SHA was not downloaded" >&2
             exit 1
           fi
-          test -s ui/dist/index.html
           test -s ui/dist/share.html
           find ui/dist -exec touch -h -t 200001010000 {} +
       - name: Restore the Cargo cache
@@ -3769,6 +4007,7 @@ jobs:
             ci-sealed <script>      Run a workflow step script with its output sealed.
             ci-sealed --seal-pending
             ci-sealed --seal-artifact
+            ci-sealed --unseal-artifact
 
           Runs each step with bash -e -o pipefail, writes everything it prints to a log
           file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
@@ -3779,6 +4018,8 @@ jobs:
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
+          --unseal-artifact decrypts every .gpg tarball under CI_SEALED_FROM and unpacks it
+          into the workspace, restoring the paths --seal-artifact packed.
           EOF
           }
 
@@ -3880,6 +4121,23 @@ jobs:
             printf '%s: sealed\n' "$name"
           }
 
+          unseal_artifact() {
+            local from="${CI_SEALED_FROM:-}" file log status count=0
+            [ -n "$from" ] || die "CI_SEALED_FROM is empty."
+            log="$(next_log "unseal-$(basename "$from")")"
+            while IFS= read -r -d '' file; do
+              gpg --batch --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<<"$passphrase" 2>>"$log" |
+                tar -xzf - --no-same-owner -C "${GITHUB_WORKSPACE:-$PWD}" 2>>"$log"
+              status=$?
+              [ "$status" -eq 0 ] || break
+              count=$((count + 1))
+            done < <(find "$from" -type f -name '*.gpg' -print0 | sort -z)
+            seal_pending
+            [ "${status:-0}" -eq 0 ] || die "could not unseal an artifact from $(basename "$from")."
+            [ "$count" -gt 0 ] || die "no sealed artifact under $(basename "$from")."
+            printf '%s: unsealed %d artifact(s)\n' "$(basename "$from")" "$count"
+          }
+
           case "${1:-}" in
             -h | --help)
               usage
@@ -3898,6 +4156,7 @@ jobs:
           case "$1" in
             --seal-pending) seal_pending ;;
             --seal-artifact) seal_artifact ;;
+            --unseal-artifact) unseal_artifact ;;
             -*) die "unknown option $1" ;;
             *) run_step "$1" ;;
           esac
@@ -3954,24 +4213,27 @@ jobs:
           cargo --version
         env:
           CI_SEALED_STEP: Set up the pinned Rust toolchain
-      - name: Restore the board UI distribution
-        id: ui-dist-cache
-        uses: actions/cache/restore@v6
+      - name: Download the board UI distribution
+        uses: actions/download-artifact@v7
         with:
-          path: ui/dist
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-${{ inputs.sha }}
+          name: ui-dist
+          path: ${{ runner.temp }}/sealed-downloads/ui-dist
         env:
           CI_LOG_PASSPHRASE: ""
+      - name: Download the board UI distribution (unseal)
+        shell: bash
+        env:
+          CI_SEALED_FROM: ${{ runner.temp }}/sealed-downloads/ui-dist
+        run: ci-sealed --unseal-artifact
       - name: Verify the board UI distribution
         env:
           SOURCE_SHA: ${{ inputs.sha }}
           CI_SEALED_STEP: Verify the board UI distribution
         run: |
-          if [ "${{ steps.ui-dist-cache.outputs.cache-hit }}" != "true" ]; then
-            echo "the board UI distribution cache for $SOURCE_SHA was not found" >&2
+          if ! test -s ui/dist/index.html; then
+            echo "the board UI distribution for $SOURCE_SHA was not downloaded" >&2
             exit 1
           fi
-          test -s ui/dist/index.html
           test -s ui/dist/share.html
           find ui/dist -exec touch -h -t 200001010000 {} +
       - name: Restore the Cargo cache
@@ -4147,6 +4409,7 @@ jobs:
             ci-sealed <script>      Run a workflow step script with its output sealed.
             ci-sealed --seal-pending
             ci-sealed --seal-artifact
+            ci-sealed --unseal-artifact
 
           Runs each step with bash -e -o pipefail, writes everything it prints to a log
           file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
@@ -4157,6 +4420,8 @@ jobs:
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
+          --unseal-artifact decrypts every .gpg tarball under CI_SEALED_FROM and unpacks it
+          into the workspace, restoring the paths --seal-artifact packed.
           EOF
           }
 
@@ -4258,6 +4523,23 @@ jobs:
             printf '%s: sealed\n' "$name"
           }
 
+          unseal_artifact() {
+            local from="${CI_SEALED_FROM:-}" file log status count=0
+            [ -n "$from" ] || die "CI_SEALED_FROM is empty."
+            log="$(next_log "unseal-$(basename "$from")")"
+            while IFS= read -r -d '' file; do
+              gpg --batch --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<<"$passphrase" 2>>"$log" |
+                tar -xzf - --no-same-owner -C "${GITHUB_WORKSPACE:-$PWD}" 2>>"$log"
+              status=$?
+              [ "$status" -eq 0 ] || break
+              count=$((count + 1))
+            done < <(find "$from" -type f -name '*.gpg' -print0 | sort -z)
+            seal_pending
+            [ "${status:-0}" -eq 0 ] || die "could not unseal an artifact from $(basename "$from")."
+            [ "$count" -gt 0 ] || die "no sealed artifact under $(basename "$from")."
+            printf '%s: unsealed %d artifact(s)\n' "$(basename "$from")" "$count"
+          }
+
           case "${1:-}" in
             -h | --help)
               usage
@@ -4276,6 +4558,7 @@ jobs:
           case "$1" in
             --seal-pending) seal_pending ;;
             --seal-artifact) seal_artifact ;;
+            --unseal-artifact) unseal_artifact ;;
             -*) die "unknown option $1" ;;
             *) run_step "$1" ;;
           esac
