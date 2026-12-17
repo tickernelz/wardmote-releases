@@ -2148,19 +2148,14 @@ jobs:
           test -s ui/dist/index.html
           test -s ui/dist/share.html
           find ui/dist -exec touch -h -t 200001010000 {} +
-      - name: Restore the Cargo cache
-        id: cargo-cache
+      - name: Restore the Rust server binaries
+        id: server-bins
         uses: actions/cache/restore@v6
         with:
           path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ inputs.sha }}
-          restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-            rust-ci-v3-${{ runner.os }}-main-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+            target/debug/wardmote
+            target/debug/wm-verify
+          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-server-bins-${{ inputs.sha }}
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Verify the Rust server binary
@@ -2168,12 +2163,12 @@ jobs:
           SOURCE_SHA: ${{ inputs.sha }}
           CI_SEALED_STEP: Verify the Rust server binary
         run: |
-          if [ "${{ steps.cargo-cache.outputs.cache-hit }}" != "true" ]; then
-            echo "the Rust build cache for $SOURCE_SHA was not found" >&2
+          if [ "${{ steps.server-bins.outputs.cache-hit }}" != "true" ]; then
+            echo "the Rust server binaries for $SOURCE_SHA were not found" >&2
             exit 1
           fi
-          if [ ! -x target/debug/wardmote ]; then
-            echo "the Rust server binary from the build cache is missing" >&2
+          if [ ! -x target/debug/wardmote ] || [ ! -x target/debug/wm-verify ]; then
+            echo "the Rust server binaries from the build job are missing" >&2
             exit 1
           fi
       - name: Check the main delta ledger and report TypeScript retirement readiness
@@ -3082,6 +3077,23 @@ jobs:
         run: cargo build --workspace --bins --locked --offline --no-default-features
         env:
           CI_SEALED_STEP: Build the workspace binaries
+      - name: Save the Rust server binaries for this run
+        if: ${{ success() && (inputs.ref == 'main' || inputs.ref == 'rust') }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            target/debug/wardmote
+            target/debug/wm-verify
+          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-server-bins-${{ inputs.sha }}
+        env:
+          CI_LOG_PASSPHRASE: ""
+      - name: Prune Rust server binaries unused for two hours
+        if: ${{ success() && (inputs.ref == 'main' || inputs.ref == 'rust') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-server-bins-
+          CI_SEALED_STEP: Prune Rust server binaries unused for two hours
+        run: bash .github/scripts/rust-ci-prune-caches.sh age 2
       - name: Record cached source revision
         if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
         run: |
