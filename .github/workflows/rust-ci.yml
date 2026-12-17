@@ -4082,10 +4082,13 @@ jobs:
         env:
           CI_SEALED_STEP: Set up the pinned Rust toolchain
       - name: Read the predecessor Node and pnpm pins
+        id: predecessor-toolchain
         run: |
           mkdir -p "$RUNNER_TEMP/predecessor-toolchain"
           git show "$PREDECESSOR_SHA:.nvmrc" > "$RUNNER_TEMP/predecessor-toolchain/.nvmrc"
-          git show "$PREDECESSOR_SHA:package.json" > "$RUNNER_TEMP/predecessor-toolchain/package.json"
+          pnpm_version="$(git show "$PREDECESSOR_SHA:package.json" | sed -n 's/.*"packageManager": *"pnpm@\([0-9][0-9.]*\)".*/\1/p')"
+          test -n "$pnpm_version"
+          echo "pnpm=$pnpm_version" >> "$GITHUB_OUTPUT"
         env:
           CI_SEALED_STEP: Read the predecessor Node and pnpm pins
       - uses: actions/setup-node@v7
@@ -4101,7 +4104,7 @@ jobs:
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
           CI_LOG_PASSPHRASE: ""
         with:
-          package_json_file: ${{ runner.temp }}/predecessor-toolchain/package.json
+          version: ${{ steps.predecessor-toolchain.outputs.pnpm }}
           run_install: false
       - name: Install Bubblewrap
         run: |
