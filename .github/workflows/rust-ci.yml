@@ -339,6 +339,9 @@ jobs:
   ui-build:
     name: UI build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     timeout-minutes: 25
     steps:
       - name: Install the sealed step shell
@@ -645,6 +648,13 @@ jobs:
           key: ${{ steps.ui-dist-cache.outputs.cache-primary-key }}
         env:
           CI_LOG_PASSPHRASE: ""
+      - name: Prune board UI caches unused for six hours
+        if: ${{ success() && steps.ui-dist-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-
+          CI_SEALED_STEP: Prune board UI caches unused for six hours
+        run: bash .github/scripts/rust-ci-prune-caches.sh age 6
       - name: Seal leftover step logs
         if: always()
         shell: bash
@@ -2477,6 +2487,9 @@ jobs:
     name: Rust check and clippy
     needs: ui-build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     timeout-minutes: 30
     steps:
       - name: Install the sealed step shell
@@ -2762,6 +2775,13 @@ jobs:
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
         env:
           CI_LOG_PASSPHRASE: ""
+      - name: Prune older Cargo caches
+        if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-check-
+          CI_SEALED_STEP: Prune older Cargo caches
+        run: bash .github/scripts/rust-ci-prune-caches.sh keep 1
       - name: Seal leftover step logs
         if: always()
         shell: bash
@@ -2780,6 +2800,9 @@ jobs:
     name: Rust build
     needs: ui-build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     timeout-minutes: 30
     env:
       CARGO_PROFILE_DEV_OPT_LEVEL: "1"
@@ -3057,6 +3080,13 @@ jobs:
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
         env:
           CI_LOG_PASSPHRASE: ""
+      - name: Prune older Cargo caches
+        if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-
+          CI_SEALED_STEP: Prune older Cargo caches
+        run: bash .github/scripts/rust-ci-prune-caches.sh keep 1
       - name: Seal leftover step logs
         if: always()
         shell: bash
@@ -3075,6 +3105,9 @@ jobs:
     name: Rust tests
     needs: ui-build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     timeout-minutes: 40
     env:
       CARGO_PROFILE_DEV_OPT_LEVEL: "1"
@@ -3636,6 +3669,13 @@ jobs:
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
         env:
           CI_LOG_PASSPHRASE: ""
+      - name: Prune older Cargo caches
+        if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-test-opt1-
+          CI_SEALED_STEP: Prune older Cargo caches
+        run: bash .github/scripts/rust-ci-prune-caches.sh keep 1
       - name: Seal leftover step logs
         if: always()
         shell: bash
@@ -4022,6 +4062,9 @@ jobs:
     if: ${{ vars.WARDMOTE_RUST_PREDECESSOR_ORACLES == 'true' }}
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     timeout-minutes: 120
     env:
       PREDECESSOR_SHA: 164fa9e25aa53ffd942196c3717fb6dbd1b3230e
@@ -4435,6 +4478,13 @@ jobs:
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
         env:
           CI_LOG_PASSPHRASE: ""
+      - name: Prune older Cargo caches
+        if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-predecessor-bins-opt1-
+          CI_SEALED_STEP: Prune older Cargo caches
+        run: bash .github/scripts/rust-ci-prune-caches.sh keep 1
       - name: Save the predecessor build cache
         if: ${{ success() && steps.predecessor-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
         uses: actions/cache/save@v6
