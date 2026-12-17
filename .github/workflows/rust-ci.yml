@@ -4097,15 +4097,16 @@ jobs:
           package-manager-cache: false
         env:
           CI_LOG_PASSPHRASE: ""
-      - uses: pnpm/action-setup@v6
+      - name: Install the predecessor pnpm
         env:
           NPM_CONFIG_AUDIT: "false"
           NPM_CONFIG_FUND: "false"
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
-          CI_LOG_PASSPHRASE: ""
-        with:
-          version: ${{ steps.predecessor-toolchain.outputs.pnpm }}
-          run_install: false
+          PREDECESSOR_PNPM: ${{ steps.predecessor-toolchain.outputs.pnpm }}
+          CI_SEALED_STEP: Install the predecessor pnpm
+        run: |
+          npm install --global "pnpm@$PREDECESSOR_PNPM"
+          test "$(cd "$RUNNER_TEMP" && pnpm --version)" = "$PREDECESSOR_PNPM"
       - name: Install Bubblewrap
         run: |
           sudo apt-get update -qq
