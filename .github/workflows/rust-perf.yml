@@ -942,37 +942,25 @@ jobs:
             --candidate "$CANDIDATE_SHA" --candidate-tree "$CANDIDATE_TREE" --binary "$NATIVE_BINARY" \
             --start-rate "$SWEEP_START" --max-rate "$SWEEP_MAX" --hold-seconds "$HOLD_SECONDS" \
             --work "$WORK/sweep" > "$WORK/sweep.json"
-          mkdir -p "$EVIDENCE/sweep"
-          cp "$WORK/sweep/load-sweep.json" "$EVIDENCE/sweep/load-sweep.json"
           jq -r '(.baseline.levels[], .candidate.levels[]) | "\(.side) rate=\(.rate) phase=\(.phase) stable=\(.stable) ran_first=\(.ran_first) failures=\(.failures)/\(.requests) queued=\(.queued) first_tenth_ms=\(.first_decile_median_ms) last_tenth_ms=\(.last_decile_median_ms) worst_route_p95_ms=\(.route_p95_ms | to_entries | map(.value) | max) \(.reasons | join("; "))"' "$WORK/sweep/load-sweep.json"
           jq '{baseline_sustainable: .baseline.sustainable_rate, candidate_sustainable: .candidate.sustainable_rate, candidate_ceiling_reached: .candidate.ceiling_reached, throughput_ratio, latency_rate, ceilings_ms: .baseline.route_p95_ceilings_ms}' "$WORK/sweep/load-sweep.json"
         env:
           CI_SEALED_STEP: Sweep the offered api rate on both sides
-      - name: Measure the api latency, peak memory and active CPU at 60% of the baseline rate
+      - name: Measure the api latency, peak memory, active CPU and throughput from the sweep
         if: ${{ matrix.kind == 'api' }}
         run: |
-          rate="$(jq -r '.latency_rate' "$WORK/sweep/load-sweep.json")"
-          test "$rate" != null
-          count="$(python3 - "$rate" "$HOLD_SECONDS" <<'PY'
-          import sys
-          from decimal import ROUND_CEILING, Decimal
-
-          requests = (Decimal(sys.argv[1]) * int(sys.argv[2])).to_integral_value(ROUND_CEILING)
-          print(max(1, -(-int(requests) // 100)) * 100)
-          PY
-          )"
           status=0
           perf-bin/wm-verify measure-run --metric core-peak-memory --metric core-active-cpu --metric api-p95-latency \
-            --profile api-mixed --count "$count" --rate "$rate" \
+            --metric api-throughput --profile api-mixed --sweep "$WORK/sweep/load-sweep.json" \
             --baseline "$BASELINE_SHA" --baseline-tree "$BASELINE_TREE" \
             --candidate "$CANDIDATE_SHA" --candidate-tree "$CANDIDATE_TREE" \
             --baseline-checkout "$BASELINE_CHECKOUT" --binary "$NATIVE_BINARY" \
             --work "$WORK/latency" --evidence "$EVIDENCE" --size reference \
             > "$WORK/latency.json" || status=$?
-          jq -r '.measurements[] | "\(.metric) passed=\(.statistics.passed) baseline_median=\(.statistics.baseline.median) candidate_median=\(.statistics.candidate.median) ratio_median=\(.statistics.ratios.median) bound_95=\(.statistics.bound_95)"' "$WORK/latency.json" || true
+          jq -r '.measurements[] | if .metric == "api-throughput" then "api-throughput passed=\(.throughput.passed) baseline_rate=\(.throughput.baseline_rate) candidate_rate=\(.throughput.candidate_rate) ratio=\(.throughput.ratio) candidate_ceiling_reached=\(.throughput.candidate_ceiling_reached)" else "\(.metric) passed=\(.statistics.passed) baseline_median=\(.statistics.baseline.median) candidate_median=\(.statistics.candidate.median) ratio_median=\(.statistics.ratios.median) bound_95=\(.statistics.bound_95)" end' "$WORK/latency.json" || true
           exit "$status"
         env:
-          CI_SEALED_STEP: Measure the api latency, peak memory and active CPU at 60% of the baseline rate
+          CI_SEALED_STEP: Measure the api latency, peak memory, active CPU and throughput from the sweep
       - name: Upload the measurement evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
@@ -981,6 +969,7 @@ jobs:
           path: |
             ${{ runner.temp }}/evidence
             ${{ runner.temp }}/work/*.json
+            ${{ runner.temp }}/work/sweep/load-sweep.json
           if-no-files-found: ignore
           retention-days: 14
         env:
