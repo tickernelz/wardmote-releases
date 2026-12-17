@@ -22,138 +22,17 @@ permissions:
 concurrency:
   group: ci-${{ inputs.ref == 'main' && inputs.sha || inputs.ref }}
   cancel-in-progress: true
-env:
-  CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
 defaults:
   run:
-    shell: ci-sealed {0}
+    shell: bash
 jobs:
   policy:
     name: Policy, typecheck, build
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Install the sealed step shell
-        shell: bash
-        run: |
-          sudo tee /usr/local/bin/ci-sealed >/dev/null <<'CI_SEALED_SHELL'
-          #!/usr/bin/env bash
-          set -uo pipefail
-
-          log_dir="${CI_SEALED_LOG_DIR:-${RUNNER_TEMP:-/tmp}/sealed-logs}"
-          artifact_dir="${CI_SEALED_ARTIFACT_DIR:-${RUNNER_TEMP:-/tmp}/sealed-artifacts}"
-          passphrase="${CI_LOG_PASSPHRASE:-}"
-
-          die() {
-            printf 'ci-sealed: %s\n' "$1" >&2
-            exit 97
-          }
-
-          usage() {
-            cat <<'EOF'
-          Usage:
-            ci-sealed <script>      Run a workflow step script with its output sealed.
-            ci-sealed --seal-pending
-            ci-sealed --seal-artifact
-
-          Runs each step with bash -e -o pipefail, writes everything it prints to a log
-          file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
-          as the step ends, and prints only the step name, exit code and duration.
-          --seal-pending encrypts plain logs a killed step left behind.
-          --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
-          allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
-          EOF
-          }
-
-          encrypt() {
-            gpg --batch --yes --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 \
-              --symmetric --cipher-algo AES256 --output "$2" "$1" 3<<<"$passphrase"
-          }
-
-          seal_pending() {
-            local file
-            for file in "$log_dir"/*.log "$log_dir"/*.summary.md; do
-              [ -f "$file" ] || continue
-              encrypt "$file" "$file.gpg" || die "could not seal a log file."
-              rm -f "$file"
-            done
-          }
-
-          next_log() {
-            local label="$1" count_file="$log_dir/.count" count slug
-            count="$(cat "$count_file" 2>/dev/null || printf '0')"
-            count=$((count + 1))
-            printf '%s' "$count" >"$count_file"
-            slug="$(printf '%s' "$label" | tr -cs 'A-Za-z0-9._-' '-' | cut -c1-60)"
-            printf '%s/%03d-%s.log\n' "$log_dir" "$count" "${slug%-}"
-          }
-
-          run_step() {
-            local script="$1" label log status start
-            label="${CI_SEALED_STEP:-${GITHUB_ACTION:-step}}"
-            log="$(next_log "$label")"
-            start=$SECONDS
-            env -u CI_LOG_PASSPHRASE GITHUB_STEP_SUMMARY="${log%.log}.summary.md" \
-              bash --noprofile --norc -e -o pipefail "$script" </dev/null >"$log" 2>&1
-            status=$?
-            seal_pending
-            printf '%s: exit %d after %ds (output sealed)\n' "$label" "$status" "$((SECONDS - start))"
-            return "$status"
-          }
-
-          seal_artifact() {
-            local name="${CI_SEALED_ARTIFACT:-}" line match log status
-            local -a paths=()
-            [ -n "$name" ] || die "CI_SEALED_ARTIFACT is empty."
-            while IFS= read -r line; do
-              line="${line#"${line%%[![:space:]]*}"}"
-              line="${line%"${line##*[![:space:]]}"}"
-              [ -n "$line" ] || continue
-              case "$line" in
-                "~/"*) line="$HOME/${line#"~/"}" ;;
-              esac
-              while IFS= read -r match; do
-                [ -e "$match" ] && paths+=("$match")
-              done < <(compgen -G "$line" || true)
-            done <<<"${CI_SEALED_PATHS:-}"
-            if [ "${#paths[@]}" -eq 0 ]; then
-              printf '%s: nothing to seal\n' "$name"
-              return 0
-            fi
-            log="$(next_log "seal-$name")"
-            tar -czf - -- "${paths[@]}" 2>>"$log" | encrypt - "$artifact_dir/$name"
-            status=$?
-            seal_pending
-            [ "$status" -eq 0 ] || die "could not seal artifact $name."
-            printf '%s: sealed\n' "$name"
-          }
-
-          case "${1:-}" in
-            -h | --help)
-              usage
-              exit 0
-              ;;
-            "")
-              usage >&2
-              exit 2
-              ;;
-          esac
-
-          [ -n "$passphrase" ] || die "CI_LOG_PASSPHRASE is empty; refusing to produce output that cannot be sealed."
-          command -v gpg >/dev/null 2>&1 || die "gpg is not installed."
-          mkdir -p "$log_dir" "$artifact_dir"
-
-          case "$1" in
-            --seal-pending) seal_pending ;;
-            --seal-artifact) seal_artifact ;;
-            -*) die "unknown option $1" ;;
-            *) run_step "$1" ;;
-          esac
-          CI_SEALED_SHELL
-          sudo chmod 755 /usr/local/bin/ci-sealed
       - name: Check out the source
         env:
-          CI_SEALED_STEP: Check out the source
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "0"
@@ -185,30 +64,26 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         env:
           NPM_CONFIG_AUDIT: "false"
           NPM_CONFIG_FUND: "false"
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
-          CI_LOG_PASSPHRASE: ""
         with:
-          version: 9.15.4
+          version: 11.29.1
           run_install: false
       - name: Locate pnpm store
         id: store
+        shell: bash
         run: |
           echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
           echo "arch=$(node -p 'process.arch')" >> "$GITHUB_OUTPUT"
-        env:
-          CI_SEALED_STEP: Locate pnpm store
       - name: Restore node_modules
         id: modules
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             node_modules
@@ -216,37 +91,31 @@ jobs:
             packages/*/node_modules
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
-          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
-        env:
-          CI_LOG_PASSPHRASE: ""
+          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
+        shell: bash
         run: |
           if ! pnpm install --frozen-lockfile; then
             echo '::notice title=Lockfile::checked-in lockfile is stale for this tree; resolving it inline'
             pnpm install --resolution-only --ignore-scripts --no-frozen-lockfile
             pnpm install --frozen-lockfile
           fi
-        env:
-          CI_SEALED_STEP: Install dependencies
       - name: Run the root postinstall over the restored node_modules
         if: steps.modules.outputs.cache-hit == 'true'
+        shell: bash
         run: pnpm run --if-present postinstall
-        env:
-          CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
-        if: ${{ 'true' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        if: ${{ 'true' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
         with:
           path: |
             node_modules
@@ -255,61 +124,49 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
-        if: ${{ 'true' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'true' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        shell: bash
         run: pnpm store prune
-        env:
-          CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
-        if: ${{ 'true' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        if: ${{ 'true' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Validate migration ordering against the target branch
         if: github.event_name == 'pull_request' || github.event.inputs.base != ''
+        shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.inputs.base }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.inputs.sha }}
-          CI_SEALED_STEP: Validate migration ordering against the target branch
         run: node .github/scripts/check-pr-migration-order.mjs "$BASE_SHA" "$HEAD_SHA"
       - name: Validate Node version policy
+        shell: bash
         run: pnpm check:node-version
-        env:
-          CI_SEALED_STEP: Validate Node version policy
       - name: Reject git push in adapter/runtime code
+        shell: bash
         run: node ./scripts/check-no-git-push.mjs
-        env:
-          CI_SEALED_STEP: Reject git push in adapter/runtime code
       - name: Reject agent co-author trailer rules
+        shell: bash
         run: node ./scripts/check-no-coauthor-trailer.mjs
-        env:
-          CI_SEALED_STEP: Reject agent co-author trailer rules
       - name: Reject new legacy product names outside the allowlist
+        shell: bash
         run: pnpm check:legacy-name
-        env:
-          CI_SEALED_STEP: Reject new legacy product names outside the allowlist
       - name: Validate feature module boundaries
+        shell: bash
         run: pnpm check:module-boundaries
-        env:
-          CI_SEALED_STEP: Validate feature module boundaries
       - name: Validate generated MCP tool definitions
+        shell: bash
         run: pnpm check:mcp-tools
-        env:
-          CI_SEALED_STEP: Validate generated MCP tool definitions
       - name: Validate Dockerfile deps stage covers every workspace manifest
+        shell: bash
         run: node ./scripts/check-docker-deps-stage.mjs
-        env:
-          CI_SEALED_STEP: Validate Dockerfile deps stage covers every workspace manifest
       - name: Validate release package manifest
+        shell: bash
         run: node ./scripts/release-package-map.mjs check
-        env:
-          CI_SEALED_STEP: Validate release package manifest
       - name: Test repository gate scripts
+        shell: bash
         run: |
           node --test ./scripts/check-no-git-push.test.mjs
           node --test ./scripts/check-no-coauthor-trailer.test.mjs
@@ -325,42 +182,31 @@ jobs:
           node --test ./scripts/obfuscate-dist.test.mjs
           node --test ./scripts/local-ci.test.mjs
           node --test '.github/scripts/tests/*.test.mjs'
-        env:
-          CI_SEALED_STEP: Test repository gate scripts
       - name: Verify release package bootstrap for changed manifests
         if: github.event_name == 'pull_request' || github.event.inputs.base != ''
+        shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.inputs.base }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.inputs.sha }}
-          CI_SEALED_STEP: Verify release package bootstrap for changed manifests
         run: |
           mapfile -t changed_paths < <(git diff --name-only "$BASE_SHA...$HEAD_SHA")
           WARDMOTE_RELEASE_BOOTSTRAP_BASE_SHA="$BASE_SHA" \
             node ./scripts/check-release-package-bootstrap.mjs "${changed_paths[@]}"
       - name: Validate dependency resolution
+        shell: bash
         run: pnpm install --resolution-only --ignore-scripts --no-frozen-lockfile
-        env:
-          CI_SEALED_STEP: Validate dependency resolution
       - name: Check the public CI workflows match this source
         if: ${{ !cancelled() && inputs.ref == 'main' }}
         run: node .github/scripts/sync-public-workflows.mjs --check-repo tickernelz/wardmote-releases --ref "${{ github.workflow_sha }}"
-        env:
-          CI_SEALED_STEP: Check the public CI workflows match this source
       - name: Check the bundled OMP matches the pin
         if: ${{ !cancelled() }}
         run: bash scripts/check-docker-omp-pin.sh Dockerfile
-        env:
-          CI_SEALED_STEP: Check the bundled OMP matches the pin
       - name: Check the shared protocol contract is current
         if: ${{ !cancelled() }}
         run: node scripts/generate-local-browser-protocol.mjs --check
-        env:
-          CI_SEALED_STEP: Check the shared protocol contract is current
       - name: Check the synced extension copies match apps/local-browser/shared
         if: ${{ !cancelled() }}
         run: node scripts/sync-local-browser-shared.mjs --check
-        env:
-          CI_SEALED_STEP: Check the synced extension copies match apps/local-browser/shared
       - name: Check every extension script parses
         if: ${{ !cancelled() }}
         run: |
@@ -368,8 +214,6 @@ jobs:
           find apps/local-browser -name '*.js' -o -name '*.mjs' | while read -r file; do
             node --check "$file"
           done
-        env:
-          CI_SEALED_STEP: Check every extension script parses
       - name: Run the extension suites
         if: ${{ !cancelled() }}
         run: |
@@ -377,8 +221,6 @@ jobs:
           node --test apps/local-browser/shared/lib/*.test.mjs
           node --test apps/local-browser/chromium/lib/*.test.mjs apps/local-browser/chromium/background/*.test.mjs
           node --test apps/local-browser/firefox/lib/*.test.mjs
-        env:
-          CI_SEALED_STEP: Run the extension suites
       - name: Check the download artifacts match the source
         if: ${{ !cancelled() }}
         run: |
@@ -392,22 +234,16 @@ jobs:
             echo "ui/public/downloads/local-browser-firefox.xpi is not a readable add-on."
             exit 1
           }
-        env:
-          CI_SEALED_STEP: Check the download artifacts match the source
       - name: Run the Runner E2E support suites
         if: ${{ !cancelled() }}
         run: pnpm test:e2e:runner:unit
-        env:
-          CI_SEALED_STEP: Run the Runner E2E support suites
       - name: Build Runner Evalbook viewer
         if: ${{ !cancelled() }}
         run: pnpm --filter @tickernelz/wardmote-runner build:issue-thread
-        env:
-          CI_SEALED_STEP: Build Runner Evalbook viewer
       - name: Restore the Runner Rust build cache
         id: rust-cache
         if: ${{ !cancelled() }}
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -416,21 +252,15 @@ jobs:
             packages/wardmote-runner/runner/target
           key: runner-typecheck-v1-${{ runner.os }}-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock') }}
           restore-keys: runner-typecheck-v1-${{ runner.os }}-
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Typecheck workspaces whose build scripts skip TypeScript
         if: ${{ !cancelled() }}
         run: pnpm run typecheck:build-gaps
-        env:
-          CI_SEALED_STEP: Typecheck workspaces whose build scripts skip TypeScript
       - name: Build
         if: ${{ !cancelled() }}
         run: pnpm build
-        env:
-          CI_SEALED_STEP: Build
       - name: Save the Runner Rust build cache
         if: ${{ success() && inputs.ref == 'main' && steps.rust-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -438,22 +268,6 @@ jobs:
             ~/.cargo/git/db
             packages/wardmote-runner/runner/target
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
-        env:
-          CI_LOG_PASSPHRASE: ""
-      - name: Seal leftover step logs
-        if: always()
-        shell: bash
-        run: ci-sealed --seal-pending
-      - name: Upload the sealed logs
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: sealed-logs-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/sealed-logs/*.gpg
-          if-no-files-found: ignore
-          retention-days: 14
-        env:
-          CI_LOG_PASSPHRASE: ""
   runner:
     name: Verify Wardmote Runner (${{ matrix.part }})
     runs-on: ubuntu-latest
@@ -465,127 +279,8 @@ jobs:
           - checks
           - suites
     steps:
-      - name: Install the sealed step shell
-        shell: bash
-        run: |
-          sudo tee /usr/local/bin/ci-sealed >/dev/null <<'CI_SEALED_SHELL'
-          #!/usr/bin/env bash
-          set -uo pipefail
-
-          log_dir="${CI_SEALED_LOG_DIR:-${RUNNER_TEMP:-/tmp}/sealed-logs}"
-          artifact_dir="${CI_SEALED_ARTIFACT_DIR:-${RUNNER_TEMP:-/tmp}/sealed-artifacts}"
-          passphrase="${CI_LOG_PASSPHRASE:-}"
-
-          die() {
-            printf 'ci-sealed: %s\n' "$1" >&2
-            exit 97
-          }
-
-          usage() {
-            cat <<'EOF'
-          Usage:
-            ci-sealed <script>      Run a workflow step script with its output sealed.
-            ci-sealed --seal-pending
-            ci-sealed --seal-artifact
-
-          Runs each step with bash -e -o pipefail, writes everything it prints to a log
-          file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
-          as the step ends, and prints only the step name, exit code and duration.
-          --seal-pending encrypts plain logs a killed step left behind.
-          --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
-          allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
-          EOF
-          }
-
-          encrypt() {
-            gpg --batch --yes --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 \
-              --symmetric --cipher-algo AES256 --output "$2" "$1" 3<<<"$passphrase"
-          }
-
-          seal_pending() {
-            local file
-            for file in "$log_dir"/*.log "$log_dir"/*.summary.md; do
-              [ -f "$file" ] || continue
-              encrypt "$file" "$file.gpg" || die "could not seal a log file."
-              rm -f "$file"
-            done
-          }
-
-          next_log() {
-            local label="$1" count_file="$log_dir/.count" count slug
-            count="$(cat "$count_file" 2>/dev/null || printf '0')"
-            count=$((count + 1))
-            printf '%s' "$count" >"$count_file"
-            slug="$(printf '%s' "$label" | tr -cs 'A-Za-z0-9._-' '-' | cut -c1-60)"
-            printf '%s/%03d-%s.log\n' "$log_dir" "$count" "${slug%-}"
-          }
-
-          run_step() {
-            local script="$1" label log status start
-            label="${CI_SEALED_STEP:-${GITHUB_ACTION:-step}}"
-            log="$(next_log "$label")"
-            start=$SECONDS
-            env -u CI_LOG_PASSPHRASE GITHUB_STEP_SUMMARY="${log%.log}.summary.md" \
-              bash --noprofile --norc -e -o pipefail "$script" </dev/null >"$log" 2>&1
-            status=$?
-            seal_pending
-            printf '%s: exit %d after %ds (output sealed)\n' "$label" "$status" "$((SECONDS - start))"
-            return "$status"
-          }
-
-          seal_artifact() {
-            local name="${CI_SEALED_ARTIFACT:-}" line match log status
-            local -a paths=()
-            [ -n "$name" ] || die "CI_SEALED_ARTIFACT is empty."
-            while IFS= read -r line; do
-              line="${line#"${line%%[![:space:]]*}"}"
-              line="${line%"${line##*[![:space:]]}"}"
-              [ -n "$line" ] || continue
-              case "$line" in
-                "~/"*) line="$HOME/${line#"~/"}" ;;
-              esac
-              while IFS= read -r match; do
-                [ -e "$match" ] && paths+=("$match")
-              done < <(compgen -G "$line" || true)
-            done <<<"${CI_SEALED_PATHS:-}"
-            if [ "${#paths[@]}" -eq 0 ]; then
-              printf '%s: nothing to seal\n' "$name"
-              return 0
-            fi
-            log="$(next_log "seal-$name")"
-            tar -czf - -- "${paths[@]}" 2>>"$log" | encrypt - "$artifact_dir/$name"
-            status=$?
-            seal_pending
-            [ "$status" -eq 0 ] || die "could not seal artifact $name."
-            printf '%s: sealed\n' "$name"
-          }
-
-          case "${1:-}" in
-            -h | --help)
-              usage
-              exit 0
-              ;;
-            "")
-              usage >&2
-              exit 2
-              ;;
-          esac
-
-          [ -n "$passphrase" ] || die "CI_LOG_PASSPHRASE is empty; refusing to produce output that cannot be sealed."
-          command -v gpg >/dev/null 2>&1 || die "gpg is not installed."
-          mkdir -p "$log_dir" "$artifact_dir"
-
-          case "$1" in
-            --seal-pending) seal_pending ;;
-            --seal-artifact) seal_artifact ;;
-            -*) die "unknown option $1" ;;
-            *) run_step "$1" ;;
-          esac
-          CI_SEALED_SHELL
-          sudo chmod 755 /usr/local/bin/ci-sealed
       - name: Check out the source
         env:
-          CI_SEALED_STEP: Check out the source
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "1"
@@ -617,30 +312,26 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         env:
           NPM_CONFIG_AUDIT: "false"
           NPM_CONFIG_FUND: "false"
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
-          CI_LOG_PASSPHRASE: ""
         with:
-          version: 9.15.4
+          version: 11.29.1
           run_install: false
       - name: Locate pnpm store
         id: store
+        shell: bash
         run: |
           echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
           echo "arch=$(node -p 'process.arch')" >> "$GITHUB_OUTPUT"
-        env:
-          CI_SEALED_STEP: Locate pnpm store
       - name: Restore node_modules
         id: modules
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             node_modules
@@ -648,37 +339,31 @@ jobs:
             packages/*/node_modules
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
-          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
-        env:
-          CI_LOG_PASSPHRASE: ""
+          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
+        shell: bash
         run: |
           if ! pnpm install --frozen-lockfile; then
             echo '::notice title=Lockfile::checked-in lockfile is stale for this tree; resolving it inline'
             pnpm install --resolution-only --ignore-scripts --no-frozen-lockfile
             pnpm install --frozen-lockfile
           fi
-        env:
-          CI_SEALED_STEP: Install dependencies
       - name: Run the root postinstall over the restored node_modules
         if: steps.modules.outputs.cache-hit == 'true'
+        shell: bash
         run: pnpm run --if-present postinstall
-        env:
-          CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
         with:
           path: |
             node_modules
@@ -687,21 +372,16 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        shell: bash
         run: pnpm store prune
-        env:
-          CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Select the pinned Runner Rust toolchain
         working-directory: packages/wardmote-runner
         run: |
@@ -719,11 +399,9 @@ jobs:
               || echo '::notice title=Runner Rust cache::could not remove an extra toolchain; the cache key may not match'
           fi
           rustup toolchain list
-        env:
-          CI_SEALED_STEP: Select the pinned Runner Rust toolchain
       - name: Restore the Runner Rust build cache
         id: rust-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -732,26 +410,18 @@ jobs:
             packages/wardmote-runner/runner/target
           key: runner-v1-${{ runner.os }}-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock') }}
           restore-keys: runner-v1-${{ runner.os }}-
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Static checks
         if: matrix.part == 'checks'
         run: pnpm --filter @tickernelz/wardmote-runner check:static
-        env:
-          CI_SEALED_STEP: Static checks
       - name: Rust checks
         if: matrix.part == 'checks'
         run: pnpm --filter @tickernelz/wardmote-runner check:runner
-        env:
-          CI_SEALED_STEP: Rust checks
       - name: TypeScript suites
         if: matrix.part == 'suites'
         run: pnpm --filter @tickernelz/wardmote-runner test:typescript:vitest
-        env:
-          CI_SEALED_STEP: TypeScript suites
       - name: Save the Runner Rust build cache
         if: ${{ success() && inputs.ref == 'main' && matrix.part == 'checks' && steps.rust-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -759,22 +429,6 @@ jobs:
             ~/.cargo/git/db
             packages/wardmote-runner/runner/target
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
-        env:
-          CI_LOG_PASSPHRASE: ""
-      - name: Seal leftover step logs
-        if: always()
-        shell: bash
-        run: ci-sealed --seal-pending
-      - name: Upload the sealed logs
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: sealed-logs-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/sealed-logs/*.gpg
-          if-no-files-found: ignore
-          retention-days: 14
-        env:
-          CI_LOG_PASSPHRASE: ""
   general:
     name: Tests (${{ matrix.label }})
     runs-on: ubuntu-latest
@@ -800,127 +454,8 @@ jobs:
           - label: workspaces-b
             runs: general-workspaces-b
     steps:
-      - name: Install the sealed step shell
-        shell: bash
-        run: |
-          sudo tee /usr/local/bin/ci-sealed >/dev/null <<'CI_SEALED_SHELL'
-          #!/usr/bin/env bash
-          set -uo pipefail
-
-          log_dir="${CI_SEALED_LOG_DIR:-${RUNNER_TEMP:-/tmp}/sealed-logs}"
-          artifact_dir="${CI_SEALED_ARTIFACT_DIR:-${RUNNER_TEMP:-/tmp}/sealed-artifacts}"
-          passphrase="${CI_LOG_PASSPHRASE:-}"
-
-          die() {
-            printf 'ci-sealed: %s\n' "$1" >&2
-            exit 97
-          }
-
-          usage() {
-            cat <<'EOF'
-          Usage:
-            ci-sealed <script>      Run a workflow step script with its output sealed.
-            ci-sealed --seal-pending
-            ci-sealed --seal-artifact
-
-          Runs each step with bash -e -o pipefail, writes everything it prints to a log
-          file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
-          as the step ends, and prints only the step name, exit code and duration.
-          --seal-pending encrypts plain logs a killed step left behind.
-          --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
-          allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
-          EOF
-          }
-
-          encrypt() {
-            gpg --batch --yes --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 \
-              --symmetric --cipher-algo AES256 --output "$2" "$1" 3<<<"$passphrase"
-          }
-
-          seal_pending() {
-            local file
-            for file in "$log_dir"/*.log "$log_dir"/*.summary.md; do
-              [ -f "$file" ] || continue
-              encrypt "$file" "$file.gpg" || die "could not seal a log file."
-              rm -f "$file"
-            done
-          }
-
-          next_log() {
-            local label="$1" count_file="$log_dir/.count" count slug
-            count="$(cat "$count_file" 2>/dev/null || printf '0')"
-            count=$((count + 1))
-            printf '%s' "$count" >"$count_file"
-            slug="$(printf '%s' "$label" | tr -cs 'A-Za-z0-9._-' '-' | cut -c1-60)"
-            printf '%s/%03d-%s.log\n' "$log_dir" "$count" "${slug%-}"
-          }
-
-          run_step() {
-            local script="$1" label log status start
-            label="${CI_SEALED_STEP:-${GITHUB_ACTION:-step}}"
-            log="$(next_log "$label")"
-            start=$SECONDS
-            env -u CI_LOG_PASSPHRASE GITHUB_STEP_SUMMARY="${log%.log}.summary.md" \
-              bash --noprofile --norc -e -o pipefail "$script" </dev/null >"$log" 2>&1
-            status=$?
-            seal_pending
-            printf '%s: exit %d after %ds (output sealed)\n' "$label" "$status" "$((SECONDS - start))"
-            return "$status"
-          }
-
-          seal_artifact() {
-            local name="${CI_SEALED_ARTIFACT:-}" line match log status
-            local -a paths=()
-            [ -n "$name" ] || die "CI_SEALED_ARTIFACT is empty."
-            while IFS= read -r line; do
-              line="${line#"${line%%[![:space:]]*}"}"
-              line="${line%"${line##*[![:space:]]}"}"
-              [ -n "$line" ] || continue
-              case "$line" in
-                "~/"*) line="$HOME/${line#"~/"}" ;;
-              esac
-              while IFS= read -r match; do
-                [ -e "$match" ] && paths+=("$match")
-              done < <(compgen -G "$line" || true)
-            done <<<"${CI_SEALED_PATHS:-}"
-            if [ "${#paths[@]}" -eq 0 ]; then
-              printf '%s: nothing to seal\n' "$name"
-              return 0
-            fi
-            log="$(next_log "seal-$name")"
-            tar -czf - -- "${paths[@]}" 2>>"$log" | encrypt - "$artifact_dir/$name"
-            status=$?
-            seal_pending
-            [ "$status" -eq 0 ] || die "could not seal artifact $name."
-            printf '%s: sealed\n' "$name"
-          }
-
-          case "${1:-}" in
-            -h | --help)
-              usage
-              exit 0
-              ;;
-            "")
-              usage >&2
-              exit 2
-              ;;
-          esac
-
-          [ -n "$passphrase" ] || die "CI_LOG_PASSPHRASE is empty; refusing to produce output that cannot be sealed."
-          command -v gpg >/dev/null 2>&1 || die "gpg is not installed."
-          mkdir -p "$log_dir" "$artifact_dir"
-
-          case "$1" in
-            --seal-pending) seal_pending ;;
-            --seal-artifact) seal_artifact ;;
-            -*) die "unknown option $1" ;;
-            *) run_step "$1" ;;
-          esac
-          CI_SEALED_SHELL
-          sudo chmod 755 /usr/local/bin/ci-sealed
       - name: Check out the source
         env:
-          CI_SEALED_STEP: Check out the source
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "1"
@@ -952,30 +487,26 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         env:
           NPM_CONFIG_AUDIT: "false"
           NPM_CONFIG_FUND: "false"
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
-          CI_LOG_PASSPHRASE: ""
         with:
-          version: 9.15.4
+          version: 11.29.1
           run_install: false
       - name: Locate pnpm store
         id: store
+        shell: bash
         run: |
           echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
           echo "arch=$(node -p 'process.arch')" >> "$GITHUB_OUTPUT"
-        env:
-          CI_SEALED_STEP: Locate pnpm store
       - name: Restore node_modules
         id: modules
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             node_modules
@@ -983,37 +514,31 @@ jobs:
             packages/*/node_modules
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
-          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
-        env:
-          CI_LOG_PASSPHRASE: ""
+          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
+        shell: bash
         run: |
           if ! pnpm install --frozen-lockfile; then
             echo '::notice title=Lockfile::checked-in lockfile is stale for this tree; resolving it inline'
             pnpm install --resolution-only --ignore-scripts --no-frozen-lockfile
             pnpm install --frozen-lockfile
           fi
-        env:
-          CI_SEALED_STEP: Install dependencies
       - name: Run the root postinstall over the restored node_modules
         if: steps.modules.outputs.cache-hit == 'true'
+        shell: bash
         run: pnpm run --if-present postinstall
-        env:
-          CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
         with:
           path: |
             node_modules
@@ -1022,26 +547,20 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        shell: bash
         run: pnpm store prune
-        env:
-          CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Run grouped test suites
         env:
           WARDMOTE_SERVER_TEST_WORKERS: "3"
           GROUP_RUNS: ${{ matrix.runs }}
-          CI_SEALED_STEP: Run grouped test suites
         run: |
           echo "runner: $(nproc) CPU, $(free -g | awk '/^Mem:/ {print $2}') GiB RAM"
           failed=""
@@ -1059,20 +578,6 @@ jobs:
             echo "::error title=Grouped test suites::failed:$failed"
             exit 1
           fi
-      - name: Seal leftover step logs
-        if: always()
-        shell: bash
-        run: ci-sealed --seal-pending
-      - name: Upload the sealed logs
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: sealed-logs-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/sealed-logs/*.gpg
-          if-no-files-found: ignore
-          retention-days: 14
-        env:
-          CI_LOG_PASSPHRASE: ""
   serialized:
     name: Tests (serialized ${{ matrix.shard_index }}/2)
     runs-on: ubuntu-latest
@@ -1084,127 +589,8 @@ jobs:
           - 0
           - 1
     steps:
-      - name: Install the sealed step shell
-        shell: bash
-        run: |
-          sudo tee /usr/local/bin/ci-sealed >/dev/null <<'CI_SEALED_SHELL'
-          #!/usr/bin/env bash
-          set -uo pipefail
-
-          log_dir="${CI_SEALED_LOG_DIR:-${RUNNER_TEMP:-/tmp}/sealed-logs}"
-          artifact_dir="${CI_SEALED_ARTIFACT_DIR:-${RUNNER_TEMP:-/tmp}/sealed-artifacts}"
-          passphrase="${CI_LOG_PASSPHRASE:-}"
-
-          die() {
-            printf 'ci-sealed: %s\n' "$1" >&2
-            exit 97
-          }
-
-          usage() {
-            cat <<'EOF'
-          Usage:
-            ci-sealed <script>      Run a workflow step script with its output sealed.
-            ci-sealed --seal-pending
-            ci-sealed --seal-artifact
-
-          Runs each step with bash -e -o pipefail, writes everything it prints to a log
-          file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
-          as the step ends, and prints only the step name, exit code and duration.
-          --seal-pending encrypts plain logs a killed step left behind.
-          --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
-          allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
-          EOF
-          }
-
-          encrypt() {
-            gpg --batch --yes --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 \
-              --symmetric --cipher-algo AES256 --output "$2" "$1" 3<<<"$passphrase"
-          }
-
-          seal_pending() {
-            local file
-            for file in "$log_dir"/*.log "$log_dir"/*.summary.md; do
-              [ -f "$file" ] || continue
-              encrypt "$file" "$file.gpg" || die "could not seal a log file."
-              rm -f "$file"
-            done
-          }
-
-          next_log() {
-            local label="$1" count_file="$log_dir/.count" count slug
-            count="$(cat "$count_file" 2>/dev/null || printf '0')"
-            count=$((count + 1))
-            printf '%s' "$count" >"$count_file"
-            slug="$(printf '%s' "$label" | tr -cs 'A-Za-z0-9._-' '-' | cut -c1-60)"
-            printf '%s/%03d-%s.log\n' "$log_dir" "$count" "${slug%-}"
-          }
-
-          run_step() {
-            local script="$1" label log status start
-            label="${CI_SEALED_STEP:-${GITHUB_ACTION:-step}}"
-            log="$(next_log "$label")"
-            start=$SECONDS
-            env -u CI_LOG_PASSPHRASE GITHUB_STEP_SUMMARY="${log%.log}.summary.md" \
-              bash --noprofile --norc -e -o pipefail "$script" </dev/null >"$log" 2>&1
-            status=$?
-            seal_pending
-            printf '%s: exit %d after %ds (output sealed)\n' "$label" "$status" "$((SECONDS - start))"
-            return "$status"
-          }
-
-          seal_artifact() {
-            local name="${CI_SEALED_ARTIFACT:-}" line match log status
-            local -a paths=()
-            [ -n "$name" ] || die "CI_SEALED_ARTIFACT is empty."
-            while IFS= read -r line; do
-              line="${line#"${line%%[![:space:]]*}"}"
-              line="${line%"${line##*[![:space:]]}"}"
-              [ -n "$line" ] || continue
-              case "$line" in
-                "~/"*) line="$HOME/${line#"~/"}" ;;
-              esac
-              while IFS= read -r match; do
-                [ -e "$match" ] && paths+=("$match")
-              done < <(compgen -G "$line" || true)
-            done <<<"${CI_SEALED_PATHS:-}"
-            if [ "${#paths[@]}" -eq 0 ]; then
-              printf '%s: nothing to seal\n' "$name"
-              return 0
-            fi
-            log="$(next_log "seal-$name")"
-            tar -czf - -- "${paths[@]}" 2>>"$log" | encrypt - "$artifact_dir/$name"
-            status=$?
-            seal_pending
-            [ "$status" -eq 0 ] || die "could not seal artifact $name."
-            printf '%s: sealed\n' "$name"
-          }
-
-          case "${1:-}" in
-            -h | --help)
-              usage
-              exit 0
-              ;;
-            "")
-              usage >&2
-              exit 2
-              ;;
-          esac
-
-          [ -n "$passphrase" ] || die "CI_LOG_PASSPHRASE is empty; refusing to produce output that cannot be sealed."
-          command -v gpg >/dev/null 2>&1 || die "gpg is not installed."
-          mkdir -p "$log_dir" "$artifact_dir"
-
-          case "$1" in
-            --seal-pending) seal_pending ;;
-            --seal-artifact) seal_artifact ;;
-            -*) die "unknown option $1" ;;
-            *) run_step "$1" ;;
-          esac
-          CI_SEALED_SHELL
-          sudo chmod 755 /usr/local/bin/ci-sealed
       - name: Check out the source
         env:
-          CI_SEALED_STEP: Check out the source
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "1"
@@ -1236,30 +622,26 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         env:
           NPM_CONFIG_AUDIT: "false"
           NPM_CONFIG_FUND: "false"
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
-          CI_LOG_PASSPHRASE: ""
         with:
-          version: 9.15.4
+          version: 11.29.1
           run_install: false
       - name: Locate pnpm store
         id: store
+        shell: bash
         run: |
           echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
           echo "arch=$(node -p 'process.arch')" >> "$GITHUB_OUTPUT"
-        env:
-          CI_SEALED_STEP: Locate pnpm store
       - name: Restore node_modules
         id: modules
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             node_modules
@@ -1267,37 +649,31 @@ jobs:
             packages/*/node_modules
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
-          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
-        env:
-          CI_LOG_PASSPHRASE: ""
+          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
+        shell: bash
         run: |
           if ! pnpm install --frozen-lockfile; then
             echo '::notice title=Lockfile::checked-in lockfile is stale for this tree; resolving it inline'
             pnpm install --resolution-only --ignore-scripts --no-frozen-lockfile
             pnpm install --frozen-lockfile
           fi
-        env:
-          CI_SEALED_STEP: Install dependencies
       - name: Run the root postinstall over the restored node_modules
         if: steps.modules.outputs.cache-hit == 'true'
+        shell: bash
         run: pnpm run --if-present postinstall
-        env:
-          CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
         with:
           path: |
             node_modules
@@ -1306,40 +682,20 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        shell: bash
         run: pnpm store prune
-        env:
-          CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Run serialized server test shard
         env:
           WARDMOTE_SERVER_TEST_WORKERS: "3"
-          CI_SEALED_STEP: Run serialized server test shard
         run: pnpm test:run:serialized -- --shard-index ${{ matrix.shard_index }} --shard-count 2
-      - name: Seal leftover step logs
-        if: always()
-        shell: bash
-        run: ci-sealed --seal-pending
-      - name: Upload the sealed logs
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: sealed-logs-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/sealed-logs/*.gpg
-          if-no-files-found: ignore
-          retention-days: 14
-        env:
-          CI_LOG_PASSPHRASE: ""
   e2e:
     name: E2E (${{ matrix.shard_index }}/4)
     runs-on: ubuntu-latest
@@ -1353,127 +709,8 @@ jobs:
           - 2
           - 3
     steps:
-      - name: Install the sealed step shell
-        shell: bash
-        run: |
-          sudo tee /usr/local/bin/ci-sealed >/dev/null <<'CI_SEALED_SHELL'
-          #!/usr/bin/env bash
-          set -uo pipefail
-
-          log_dir="${CI_SEALED_LOG_DIR:-${RUNNER_TEMP:-/tmp}/sealed-logs}"
-          artifact_dir="${CI_SEALED_ARTIFACT_DIR:-${RUNNER_TEMP:-/tmp}/sealed-artifacts}"
-          passphrase="${CI_LOG_PASSPHRASE:-}"
-
-          die() {
-            printf 'ci-sealed: %s\n' "$1" >&2
-            exit 97
-          }
-
-          usage() {
-            cat <<'EOF'
-          Usage:
-            ci-sealed <script>      Run a workflow step script with its output sealed.
-            ci-sealed --seal-pending
-            ci-sealed --seal-artifact
-
-          Runs each step with bash -e -o pipefail, writes everything it prints to a log
-          file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
-          as the step ends, and prints only the step name, exit code and duration.
-          --seal-pending encrypts plain logs a killed step left behind.
-          --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
-          allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
-          EOF
-          }
-
-          encrypt() {
-            gpg --batch --yes --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 \
-              --symmetric --cipher-algo AES256 --output "$2" "$1" 3<<<"$passphrase"
-          }
-
-          seal_pending() {
-            local file
-            for file in "$log_dir"/*.log "$log_dir"/*.summary.md; do
-              [ -f "$file" ] || continue
-              encrypt "$file" "$file.gpg" || die "could not seal a log file."
-              rm -f "$file"
-            done
-          }
-
-          next_log() {
-            local label="$1" count_file="$log_dir/.count" count slug
-            count="$(cat "$count_file" 2>/dev/null || printf '0')"
-            count=$((count + 1))
-            printf '%s' "$count" >"$count_file"
-            slug="$(printf '%s' "$label" | tr -cs 'A-Za-z0-9._-' '-' | cut -c1-60)"
-            printf '%s/%03d-%s.log\n' "$log_dir" "$count" "${slug%-}"
-          }
-
-          run_step() {
-            local script="$1" label log status start
-            label="${CI_SEALED_STEP:-${GITHUB_ACTION:-step}}"
-            log="$(next_log "$label")"
-            start=$SECONDS
-            env -u CI_LOG_PASSPHRASE GITHUB_STEP_SUMMARY="${log%.log}.summary.md" \
-              bash --noprofile --norc -e -o pipefail "$script" </dev/null >"$log" 2>&1
-            status=$?
-            seal_pending
-            printf '%s: exit %d after %ds (output sealed)\n' "$label" "$status" "$((SECONDS - start))"
-            return "$status"
-          }
-
-          seal_artifact() {
-            local name="${CI_SEALED_ARTIFACT:-}" line match log status
-            local -a paths=()
-            [ -n "$name" ] || die "CI_SEALED_ARTIFACT is empty."
-            while IFS= read -r line; do
-              line="${line#"${line%%[![:space:]]*}"}"
-              line="${line%"${line##*[![:space:]]}"}"
-              [ -n "$line" ] || continue
-              case "$line" in
-                "~/"*) line="$HOME/${line#"~/"}" ;;
-              esac
-              while IFS= read -r match; do
-                [ -e "$match" ] && paths+=("$match")
-              done < <(compgen -G "$line" || true)
-            done <<<"${CI_SEALED_PATHS:-}"
-            if [ "${#paths[@]}" -eq 0 ]; then
-              printf '%s: nothing to seal\n' "$name"
-              return 0
-            fi
-            log="$(next_log "seal-$name")"
-            tar -czf - -- "${paths[@]}" 2>>"$log" | encrypt - "$artifact_dir/$name"
-            status=$?
-            seal_pending
-            [ "$status" -eq 0 ] || die "could not seal artifact $name."
-            printf '%s: sealed\n' "$name"
-          }
-
-          case "${1:-}" in
-            -h | --help)
-              usage
-              exit 0
-              ;;
-            "")
-              usage >&2
-              exit 2
-              ;;
-          esac
-
-          [ -n "$passphrase" ] || die "CI_LOG_PASSPHRASE is empty; refusing to produce output that cannot be sealed."
-          command -v gpg >/dev/null 2>&1 || die "gpg is not installed."
-          mkdir -p "$log_dir" "$artifact_dir"
-
-          case "$1" in
-            --seal-pending) seal_pending ;;
-            --seal-artifact) seal_artifact ;;
-            -*) die "unknown option $1" ;;
-            *) run_step "$1" ;;
-          esac
-          CI_SEALED_SHELL
-          sudo chmod 755 /usr/local/bin/ci-sealed
       - name: Check out the source
         env:
-          CI_SEALED_STEP: Check out the source
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "1"
@@ -1505,30 +742,26 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         env:
           NPM_CONFIG_AUDIT: "false"
           NPM_CONFIG_FUND: "false"
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
-          CI_LOG_PASSPHRASE: ""
         with:
-          version: 9.15.4
+          version: 11.29.1
           run_install: false
       - name: Locate pnpm store
         id: store
+        shell: bash
         run: |
           echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
           echo "arch=$(node -p 'process.arch')" >> "$GITHUB_OUTPUT"
-        env:
-          CI_SEALED_STEP: Locate pnpm store
       - name: Restore node_modules
         id: modules
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             node_modules
@@ -1536,37 +769,31 @@ jobs:
             packages/*/node_modules
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
-          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
-        env:
-          CI_LOG_PASSPHRASE: ""
+          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
+        shell: bash
         run: |
           if ! pnpm install --frozen-lockfile; then
             echo '::notice title=Lockfile::checked-in lockfile is stale for this tree; resolving it inline'
             pnpm install --resolution-only --ignore-scripts --no-frozen-lockfile
             pnpm install --frozen-lockfile
           fi
-        env:
-          CI_SEALED_STEP: Install dependencies
       - name: Run the root postinstall over the restored node_modules
         if: steps.modules.outputs.cache-hit == 'true'
+        shell: bash
         run: pnpm run --if-present postinstall
-        env:
-          CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
         with:
           path: |
             node_modules
@@ -1575,25 +802,18 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        shell: bash
         run: pnpm store prune
-        env:
-          CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Verify runner Chrome
         run: google-chrome --version
-        env:
-          CI_SEALED_STEP: Verify runner Chrome
       - name: Generate Wardmote config
         run: |
           mkdir -p ~/.wardmote/instances/default
@@ -1608,67 +828,32 @@ jobs:
             "secrets": { "provider": "local_encrypted", "strictMode": false }
           }
           CONF
-        env:
-          CI_SEALED_STEP: Generate Wardmote config
       - name: Run e2e tests
         env:
           WARDMOTE_E2E_SKIP_LLM: "true"
           WARDMOTE_PLAYWRIGHT_CHANNEL: chrome
-          CI_SEALED_STEP: Run e2e tests
         run: |
           specs="$(node ./scripts/e2e-shard.mjs --shard-index ${{ matrix.shard_index }} --shard-count 4)"
           echo "shard ${{ matrix.shard_index }} specs: $specs"
           # shellcheck disable=SC2086
           pnpm run test:e2e $specs
-      - name: Upload onboarding screenshots (seal)
-        if: always()
-        shell: bash
-        env:
-          CI_SEALED_ARTIFACT: e2e-1.tar.gz.gpg
-          CI_SEALED_PATHS: tests/e2e/test-results/onboarding-shots/
-        run: ci-sealed --seal-artifact
       - name: Upload onboarding screenshots
         uses: actions/upload-artifact@v7
         if: always()
         with:
           name: onboarding-shots-${{ matrix.shard_index }}
-          path: ${{ runner.temp }}/sealed-artifacts/e2e-1.tar.gz.gpg
+          path: tests/e2e/test-results/onboarding-shots/
           if-no-files-found: ignore
           retention-days: 14
-        env:
-          CI_LOG_PASSPHRASE: ""
-      - name: Upload Playwright report (seal)
-        if: failure()
-        shell: bash
-        env:
-          CI_SEALED_ARTIFACT: e2e-2.tar.gz.gpg
-          CI_SEALED_PATHS: |
-            tests/e2e/playwright-report/
-            tests/e2e/test-results/
-        run: ci-sealed --seal-artifact
       - name: Upload Playwright report
         uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-report-${{ matrix.shard_index }}
-          path: ${{ runner.temp }}/sealed-artifacts/e2e-2.tar.gz.gpg
+          path: |
+            tests/e2e/playwright-report/
+            tests/e2e/test-results/
           retention-days: 7
-        env:
-          CI_LOG_PASSPHRASE: ""
-      - name: Seal leftover step logs
-        if: always()
-        shell: bash
-        run: ci-sealed --seal-pending
-      - name: Upload the sealed logs
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: sealed-logs-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/sealed-logs/*.gpg
-          if-no-files-found: ignore
-          retention-days: 14
-        env:
-          CI_LOG_PASSPHRASE: ""
   browser-gates:
     name: Mobile shell (WebKit) and contrast gate (rendered colours)
     runs-on: ubuntu-latest
@@ -1679,127 +864,8 @@ jobs:
     env:
       BROWSER_GATES_IMAGE: ghcr.io/tickernelz/wardmote/browser-gates@sha256:0c31673e81545dca2ea58154216866b4913ecb7b87277feca74ff65031af17cd
     steps:
-      - name: Install the sealed step shell
-        shell: bash
-        run: |
-          sudo tee /usr/local/bin/ci-sealed >/dev/null <<'CI_SEALED_SHELL'
-          #!/usr/bin/env bash
-          set -uo pipefail
-
-          log_dir="${CI_SEALED_LOG_DIR:-${RUNNER_TEMP:-/tmp}/sealed-logs}"
-          artifact_dir="${CI_SEALED_ARTIFACT_DIR:-${RUNNER_TEMP:-/tmp}/sealed-artifacts}"
-          passphrase="${CI_LOG_PASSPHRASE:-}"
-
-          die() {
-            printf 'ci-sealed: %s\n' "$1" >&2
-            exit 97
-          }
-
-          usage() {
-            cat <<'EOF'
-          Usage:
-            ci-sealed <script>      Run a workflow step script with its output sealed.
-            ci-sealed --seal-pending
-            ci-sealed --seal-artifact
-
-          Runs each step with bash -e -o pipefail, writes everything it prints to a log
-          file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
-          as the step ends, and prints only the step name, exit code and duration.
-          --seal-pending encrypts plain logs a killed step left behind.
-          --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
-          allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
-          EOF
-          }
-
-          encrypt() {
-            gpg --batch --yes --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 \
-              --symmetric --cipher-algo AES256 --output "$2" "$1" 3<<<"$passphrase"
-          }
-
-          seal_pending() {
-            local file
-            for file in "$log_dir"/*.log "$log_dir"/*.summary.md; do
-              [ -f "$file" ] || continue
-              encrypt "$file" "$file.gpg" || die "could not seal a log file."
-              rm -f "$file"
-            done
-          }
-
-          next_log() {
-            local label="$1" count_file="$log_dir/.count" count slug
-            count="$(cat "$count_file" 2>/dev/null || printf '0')"
-            count=$((count + 1))
-            printf '%s' "$count" >"$count_file"
-            slug="$(printf '%s' "$label" | tr -cs 'A-Za-z0-9._-' '-' | cut -c1-60)"
-            printf '%s/%03d-%s.log\n' "$log_dir" "$count" "${slug%-}"
-          }
-
-          run_step() {
-            local script="$1" label log status start
-            label="${CI_SEALED_STEP:-${GITHUB_ACTION:-step}}"
-            log="$(next_log "$label")"
-            start=$SECONDS
-            env -u CI_LOG_PASSPHRASE GITHUB_STEP_SUMMARY="${log%.log}.summary.md" \
-              bash --noprofile --norc -e -o pipefail "$script" </dev/null >"$log" 2>&1
-            status=$?
-            seal_pending
-            printf '%s: exit %d after %ds (output sealed)\n' "$label" "$status" "$((SECONDS - start))"
-            return "$status"
-          }
-
-          seal_artifact() {
-            local name="${CI_SEALED_ARTIFACT:-}" line match log status
-            local -a paths=()
-            [ -n "$name" ] || die "CI_SEALED_ARTIFACT is empty."
-            while IFS= read -r line; do
-              line="${line#"${line%%[![:space:]]*}"}"
-              line="${line%"${line##*[![:space:]]}"}"
-              [ -n "$line" ] || continue
-              case "$line" in
-                "~/"*) line="$HOME/${line#"~/"}" ;;
-              esac
-              while IFS= read -r match; do
-                [ -e "$match" ] && paths+=("$match")
-              done < <(compgen -G "$line" || true)
-            done <<<"${CI_SEALED_PATHS:-}"
-            if [ "${#paths[@]}" -eq 0 ]; then
-              printf '%s: nothing to seal\n' "$name"
-              return 0
-            fi
-            log="$(next_log "seal-$name")"
-            tar -czf - -- "${paths[@]}" 2>>"$log" | encrypt - "$artifact_dir/$name"
-            status=$?
-            seal_pending
-            [ "$status" -eq 0 ] || die "could not seal artifact $name."
-            printf '%s: sealed\n' "$name"
-          }
-
-          case "${1:-}" in
-            -h | --help)
-              usage
-              exit 0
-              ;;
-            "")
-              usage >&2
-              exit 2
-              ;;
-          esac
-
-          [ -n "$passphrase" ] || die "CI_LOG_PASSPHRASE is empty; refusing to produce output that cannot be sealed."
-          command -v gpg >/dev/null 2>&1 || die "gpg is not installed."
-          mkdir -p "$log_dir" "$artifact_dir"
-
-          case "$1" in
-            --seal-pending) seal_pending ;;
-            --seal-artifact) seal_artifact ;;
-            -*) die "unknown option $1" ;;
-            *) run_step "$1" ;;
-          esac
-          CI_SEALED_SHELL
-          sudo chmod 755 /usr/local/bin/ci-sealed
       - name: Check out the source
         env:
-          CI_SEALED_STEP: Check out the source
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "1"
@@ -1831,30 +897,26 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         env:
           NPM_CONFIG_AUDIT: "false"
           NPM_CONFIG_FUND: "false"
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
-          CI_LOG_PASSPHRASE: ""
         with:
-          version: 9.15.4
+          version: 11.29.1
           run_install: false
       - name: Locate pnpm store
         id: store
+        shell: bash
         run: |
           echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
           echo "arch=$(node -p 'process.arch')" >> "$GITHUB_OUTPUT"
-        env:
-          CI_SEALED_STEP: Locate pnpm store
       - name: Restore node_modules
         id: modules
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             node_modules
@@ -1862,37 +924,31 @@ jobs:
             packages/*/node_modules
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
-          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
-        env:
-          CI_LOG_PASSPHRASE: ""
+          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
+        shell: bash
         run: |
           if ! pnpm install --frozen-lockfile; then
             echo '::notice title=Lockfile::checked-in lockfile is stale for this tree; resolving it inline'
             pnpm install --resolution-only --ignore-scripts --no-frozen-lockfile
             pnpm install --frozen-lockfile
           fi
-        env:
-          CI_SEALED_STEP: Install dependencies
       - name: Run the root postinstall over the restored node_modules
         if: steps.modules.outputs.cache-hit == 'true'
+        shell: bash
         run: pnpm run --if-present postinstall
-        env:
-          CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
         with:
           path: |
             node_modules
@@ -1901,32 +957,24 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        shell: bash
         run: pnpm store prune
-        env:
-          CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Resolve the Playwright version
         id: playwright-version
         run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
-        env:
-          CI_SEALED_STEP: Resolve the Playwright version
       - name: Pull the browser gates image
         id: image
         env:
           GH_TOKEN: ${{ github.token }}
           PLAYWRIGHT_VERSION: ${{ steps.playwright-version.outputs.version }}
-          CI_SEALED_STEP: Pull the browser gates image
         run: |
           ready=false
           pulled=false
@@ -1951,20 +999,17 @@ jobs:
       - name: Restore Playwright browsers and system packages
         id: playwright-cache
         if: steps.image.outputs.ready != 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cache/ms-playwright
             ~/.cache/playwright-apt
           key: playwright-${{ runner.os }}-${{ env.ImageOS }}-${{ steps.playwright-version.outputs.version }}-webkit-chromium
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Install WebKit and Chromium
         if: steps.image.outputs.ready != 'true'
         timeout-minutes: 15
         env:
           PLAYWRIGHT_CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
-          CI_SEALED_STEP: Install WebKit and Chromium
         run: |
           mkdir -p "$HOME/.cache/playwright-apt/partial"
           printf 'Dir::Cache::Archives "%s";\nAPT::Keep-Downloaded-Packages "true";\n' "$HOME/.cache/playwright-apt" | sudo tee /etc/apt/apt.conf.d/99playwright-archives >/dev/null
@@ -1976,199 +1021,44 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/playwright-apt"
       - name: Save Playwright browsers and system packages
         if: steps.image.outputs.ready != 'true' && steps.playwright-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cache/ms-playwright
             ~/.cache/playwright-apt
           key: ${{ steps.playwright-cache.outputs.cache-primary-key }}
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Run mobile shell tests
         id: mobile-shell
         env:
           BROWSER_GATES_IMAGE_READY: ${{ steps.image.outputs.ready }}
-          CI_SEALED_STEP: Run mobile shell tests
         run: bash scripts/ci-browser-gate.sh tests/mobile-shell/playwright.config.ts
       - name: Run contrast gate
         if: ${{ !cancelled() }}
         env:
           BROWSER_GATES_IMAGE_READY: ${{ steps.image.outputs.ready }}
-          CI_SEALED_STEP: Run contrast gate
         run: bash scripts/ci-browser-gate.sh tests/contrast-gate/playwright.config.ts
-      - name: Upload mobile shell Playwright report (seal)
-        if: ${{ !cancelled() && steps.mobile-shell.outcome == 'failure' }}
-        shell: bash
-        env:
-          CI_SEALED_ARTIFACT: browser-gates-1.tar.gz.gpg
-          CI_SEALED_PATHS: tests/mobile-shell/test-results/
-        run: ci-sealed --seal-artifact
       - name: Upload mobile shell Playwright report
         uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && steps.mobile-shell.outcome == 'failure' }}
         with:
           name: mobile-shell-test-results
-          path: ${{ runner.temp }}/sealed-artifacts/browser-gates-1.tar.gz.gpg
+          path: tests/mobile-shell/test-results/
           retention-days: 7
-        env:
-          CI_LOG_PASSPHRASE: ""
-      - name: Upload contrast report (seal)
-        if: always()
-        shell: bash
-        env:
-          CI_SEALED_ARTIFACT: browser-gates-2.tar.gz.gpg
-          CI_SEALED_PATHS: tests/contrast-gate/test-results/
-        run: ci-sealed --seal-artifact
       - name: Upload contrast report
         uses: actions/upload-artifact@v7
         if: always()
         with:
           name: contrast-gate-report
-          path: ${{ runner.temp }}/sealed-artifacts/browser-gates-2.tar.gz.gpg
+          path: tests/contrast-gate/test-results/
           retention-days: 14
-        env:
-          CI_LOG_PASSPHRASE: ""
-      - name: Seal leftover step logs
-        if: always()
-        shell: bash
-        run: ci-sealed --seal-pending
-      - name: Upload the sealed logs
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: sealed-logs-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/sealed-logs/*.gpg
-          if-no-files-found: ignore
-          retention-days: 14
-        env:
-          CI_LOG_PASSPHRASE: ""
   upgrade-path:
     name: Upgrade path (published release to this commit)
     if: inputs.base != ''
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - name: Install the sealed step shell
-        shell: bash
-        run: |
-          sudo tee /usr/local/bin/ci-sealed >/dev/null <<'CI_SEALED_SHELL'
-          #!/usr/bin/env bash
-          set -uo pipefail
-
-          log_dir="${CI_SEALED_LOG_DIR:-${RUNNER_TEMP:-/tmp}/sealed-logs}"
-          artifact_dir="${CI_SEALED_ARTIFACT_DIR:-${RUNNER_TEMP:-/tmp}/sealed-artifacts}"
-          passphrase="${CI_LOG_PASSPHRASE:-}"
-
-          die() {
-            printf 'ci-sealed: %s\n' "$1" >&2
-            exit 97
-          }
-
-          usage() {
-            cat <<'EOF'
-          Usage:
-            ci-sealed <script>      Run a workflow step script with its output sealed.
-            ci-sealed --seal-pending
-            ci-sealed --seal-artifact
-
-          Runs each step with bash -e -o pipefail, writes everything it prints to a log
-          file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
-          as the step ends, and prints only the step name, exit code and duration.
-          --seal-pending encrypts plain logs a killed step left behind.
-          --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
-          allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
-          EOF
-          }
-
-          encrypt() {
-            gpg --batch --yes --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 \
-              --symmetric --cipher-algo AES256 --output "$2" "$1" 3<<<"$passphrase"
-          }
-
-          seal_pending() {
-            local file
-            for file in "$log_dir"/*.log "$log_dir"/*.summary.md; do
-              [ -f "$file" ] || continue
-              encrypt "$file" "$file.gpg" || die "could not seal a log file."
-              rm -f "$file"
-            done
-          }
-
-          next_log() {
-            local label="$1" count_file="$log_dir/.count" count slug
-            count="$(cat "$count_file" 2>/dev/null || printf '0')"
-            count=$((count + 1))
-            printf '%s' "$count" >"$count_file"
-            slug="$(printf '%s' "$label" | tr -cs 'A-Za-z0-9._-' '-' | cut -c1-60)"
-            printf '%s/%03d-%s.log\n' "$log_dir" "$count" "${slug%-}"
-          }
-
-          run_step() {
-            local script="$1" label log status start
-            label="${CI_SEALED_STEP:-${GITHUB_ACTION:-step}}"
-            log="$(next_log "$label")"
-            start=$SECONDS
-            env -u CI_LOG_PASSPHRASE GITHUB_STEP_SUMMARY="${log%.log}.summary.md" \
-              bash --noprofile --norc -e -o pipefail "$script" </dev/null >"$log" 2>&1
-            status=$?
-            seal_pending
-            printf '%s: exit %d after %ds (output sealed)\n' "$label" "$status" "$((SECONDS - start))"
-            return "$status"
-          }
-
-          seal_artifact() {
-            local name="${CI_SEALED_ARTIFACT:-}" line match log status
-            local -a paths=()
-            [ -n "$name" ] || die "CI_SEALED_ARTIFACT is empty."
-            while IFS= read -r line; do
-              line="${line#"${line%%[![:space:]]*}"}"
-              line="${line%"${line##*[![:space:]]}"}"
-              [ -n "$line" ] || continue
-              case "$line" in
-                "~/"*) line="$HOME/${line#"~/"}" ;;
-              esac
-              while IFS= read -r match; do
-                [ -e "$match" ] && paths+=("$match")
-              done < <(compgen -G "$line" || true)
-            done <<<"${CI_SEALED_PATHS:-}"
-            if [ "${#paths[@]}" -eq 0 ]; then
-              printf '%s: nothing to seal\n' "$name"
-              return 0
-            fi
-            log="$(next_log "seal-$name")"
-            tar -czf - -- "${paths[@]}" 2>>"$log" | encrypt - "$artifact_dir/$name"
-            status=$?
-            seal_pending
-            [ "$status" -eq 0 ] || die "could not seal artifact $name."
-            printf '%s: sealed\n' "$name"
-          }
-
-          case "${1:-}" in
-            -h | --help)
-              usage
-              exit 0
-              ;;
-            "")
-              usage >&2
-              exit 2
-              ;;
-          esac
-
-          [ -n "$passphrase" ] || die "CI_LOG_PASSPHRASE is empty; refusing to produce output that cannot be sealed."
-          command -v gpg >/dev/null 2>&1 || die "gpg is not installed."
-          mkdir -p "$log_dir" "$artifact_dir"
-
-          case "$1" in
-            --seal-pending) seal_pending ;;
-            --seal-artifact) seal_artifact ;;
-            -*) die "unknown option $1" ;;
-            *) run_step "$1" ;;
-          esac
-          CI_SEALED_SHELL
-          sudo chmod 755 /usr/local/bin/ci-sealed
       - name: Check out the source
         env:
-          CI_SEALED_STEP: Check out the source
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "1"
@@ -2200,30 +1090,26 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         env:
           NPM_CONFIG_AUDIT: "false"
           NPM_CONFIG_FUND: "false"
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
-          CI_LOG_PASSPHRASE: ""
         with:
-          version: 9.15.4
+          version: 11.29.1
           run_install: false
       - name: Locate pnpm store
         id: store
+        shell: bash
         run: |
           echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
           echo "arch=$(node -p 'process.arch')" >> "$GITHUB_OUTPUT"
-        env:
-          CI_SEALED_STEP: Locate pnpm store
       - name: Restore node_modules
         id: modules
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             node_modules
@@ -2231,37 +1117,31 @@ jobs:
             packages/*/node_modules
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
-          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
-        env:
-          CI_LOG_PASSPHRASE: ""
+          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'true' == 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
+        shell: bash
         run: |
           if ! pnpm install --frozen-lockfile; then
             echo '::notice title=Lockfile::checked-in lockfile is stale for this tree; resolving it inline'
             pnpm install --resolution-only --ignore-scripts --no-frozen-lockfile
             pnpm install --frozen-lockfile
           fi
-        env:
-          CI_SEALED_STEP: Install dependencies
       - name: Run the root postinstall over the restored node_modules
         if: steps.modules.outputs.cache-hit == 'true'
+        shell: bash
         run: pnpm run --if-present postinstall
-        env:
-          CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
         with:
           path: |
             node_modules
@@ -2270,23 +1150,18 @@ jobs:
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Prune the pnpm store to this lockfile
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        shell: bash
         run: pnpm store prune
-        env:
-          CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Restore the Runner Rust build cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -2295,34 +1170,17 @@ jobs:
             packages/wardmote-runner/runner/target
           key: runner-typecheck-v1-${{ runner.os }}-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock') }}
           restore-keys: runner-typecheck-v1-${{ runner.os }}-
-        env:
-          CI_LOG_PASSPHRASE: ""
       - name: Upgrade an existing install to this commit and keep its home
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/packages/wardmote-runner/runner/target
           GH_TOKEN: ${{ github.token }}
           UPGRADE_REPO: tickernelz/wardmote
           UPGRADE_SHA: ${{ inputs.sha }}
-          CI_SEALED_STEP: Upgrade an existing install to this commit and keep its home
         run: |
           UPGRADE_SOURCE_ARCHIVE="$RUNNER_TEMP/upgrade-source.tar.gz"
           git archive --format=tar.gz --prefix=source/ --output "$UPGRADE_SOURCE_ARCHIVE" "$UPGRADE_SHA"
           export UPGRADE_SOURCE_ARCHIVE
           UPGRADE_PNPM_STORE="$(pnpm store path --silent)" bash scripts/test-upgrade-path.sh
-      - name: Seal leftover step logs
-        if: always()
-        shell: bash
-        run: ci-sealed --seal-pending
-      - name: Upload the sealed logs
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: sealed-logs-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/sealed-logs/*.gpg
-          if-no-files-found: ignore
-          retention-days: 14
-        env:
-          CI_LOG_PASSPHRASE: ""
   verify:
     name: verify
     if: always()
@@ -2340,127 +1198,8 @@ jobs:
       contents: read
       actions: read
     steps:
-      - name: Install the sealed step shell
-        shell: bash
-        run: |
-          sudo tee /usr/local/bin/ci-sealed >/dev/null <<'CI_SEALED_SHELL'
-          #!/usr/bin/env bash
-          set -uo pipefail
-
-          log_dir="${CI_SEALED_LOG_DIR:-${RUNNER_TEMP:-/tmp}/sealed-logs}"
-          artifact_dir="${CI_SEALED_ARTIFACT_DIR:-${RUNNER_TEMP:-/tmp}/sealed-artifacts}"
-          passphrase="${CI_LOG_PASSPHRASE:-}"
-
-          die() {
-            printf 'ci-sealed: %s\n' "$1" >&2
-            exit 97
-          }
-
-          usage() {
-            cat <<'EOF'
-          Usage:
-            ci-sealed <script>      Run a workflow step script with its output sealed.
-            ci-sealed --seal-pending
-            ci-sealed --seal-artifact
-
-          Runs each step with bash -e -o pipefail, writes everything it prints to a log
-          file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
-          as the step ends, and prints only the step name, exit code and duration.
-          --seal-pending encrypts plain logs a killed step left behind.
-          --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
-          allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
-          EOF
-          }
-
-          encrypt() {
-            gpg --batch --yes --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 \
-              --symmetric --cipher-algo AES256 --output "$2" "$1" 3<<<"$passphrase"
-          }
-
-          seal_pending() {
-            local file
-            for file in "$log_dir"/*.log "$log_dir"/*.summary.md; do
-              [ -f "$file" ] || continue
-              encrypt "$file" "$file.gpg" || die "could not seal a log file."
-              rm -f "$file"
-            done
-          }
-
-          next_log() {
-            local label="$1" count_file="$log_dir/.count" count slug
-            count="$(cat "$count_file" 2>/dev/null || printf '0')"
-            count=$((count + 1))
-            printf '%s' "$count" >"$count_file"
-            slug="$(printf '%s' "$label" | tr -cs 'A-Za-z0-9._-' '-' | cut -c1-60)"
-            printf '%s/%03d-%s.log\n' "$log_dir" "$count" "${slug%-}"
-          }
-
-          run_step() {
-            local script="$1" label log status start
-            label="${CI_SEALED_STEP:-${GITHUB_ACTION:-step}}"
-            log="$(next_log "$label")"
-            start=$SECONDS
-            env -u CI_LOG_PASSPHRASE GITHUB_STEP_SUMMARY="${log%.log}.summary.md" \
-              bash --noprofile --norc -e -o pipefail "$script" </dev/null >"$log" 2>&1
-            status=$?
-            seal_pending
-            printf '%s: exit %d after %ds (output sealed)\n' "$label" "$status" "$((SECONDS - start))"
-            return "$status"
-          }
-
-          seal_artifact() {
-            local name="${CI_SEALED_ARTIFACT:-}" line match log status
-            local -a paths=()
-            [ -n "$name" ] || die "CI_SEALED_ARTIFACT is empty."
-            while IFS= read -r line; do
-              line="${line#"${line%%[![:space:]]*}"}"
-              line="${line%"${line##*[![:space:]]}"}"
-              [ -n "$line" ] || continue
-              case "$line" in
-                "~/"*) line="$HOME/${line#"~/"}" ;;
-              esac
-              while IFS= read -r match; do
-                [ -e "$match" ] && paths+=("$match")
-              done < <(compgen -G "$line" || true)
-            done <<<"${CI_SEALED_PATHS:-}"
-            if [ "${#paths[@]}" -eq 0 ]; then
-              printf '%s: nothing to seal\n' "$name"
-              return 0
-            fi
-            log="$(next_log "seal-$name")"
-            tar -czf - -- "${paths[@]}" 2>>"$log" | encrypt - "$artifact_dir/$name"
-            status=$?
-            seal_pending
-            [ "$status" -eq 0 ] || die "could not seal artifact $name."
-            printf '%s: sealed\n' "$name"
-          }
-
-          case "${1:-}" in
-            -h | --help)
-              usage
-              exit 0
-              ;;
-            "")
-              usage >&2
-              exit 2
-              ;;
-          esac
-
-          [ -n "$passphrase" ] || die "CI_LOG_PASSPHRASE is empty; refusing to produce output that cannot be sealed."
-          command -v gpg >/dev/null 2>&1 || die "gpg is not installed."
-          mkdir -p "$log_dir" "$artifact_dir"
-
-          case "$1" in
-            --seal-pending) seal_pending ;;
-            --seal-artifact) seal_artifact ;;
-            -*) die "unknown option $1" ;;
-            *) run_step "$1" ;;
-          esac
-          CI_SEALED_SHELL
-          sudo chmod 755 /usr/local/bin/ci-sealed
       - name: Check out the source
         env:
-          CI_SEALED_STEP: Check out the source
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "1"
@@ -2493,13 +1232,11 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          CI_SEALED_STEP: Report CI time against the budget
         run: node scripts/ci-timing-report.mjs --run "${{ github.run_id }}" --budget .github/ci-budgets.json
       - name: Fail if any lane failed
         env:
           RESULTS: ${{ toJSON(needs) }}
           PULL_REQUEST_ONLY_LANES: ${{ inputs.base != '' && '[]' || '["upgrade-path"]' }}
-          CI_SEALED_STEP: Fail if any lane failed
         run: |
           set -euo pipefail
           echo "$RESULTS"
@@ -2509,17 +1246,3 @@ jobs:
             exit 1
           fi
           echo "every lane ran and succeeded"
-      - name: Seal leftover step logs
-        if: always()
-        shell: bash
-        run: ci-sealed --seal-pending
-      - name: Upload the sealed logs
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: sealed-logs-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/sealed-logs/*.gpg
-          if-no-files-found: ignore
-          retention-days: 14
-        env:
-          CI_LOG_PASSPHRASE: ""
