@@ -2204,6 +2204,7 @@ jobs:
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Install PostgreSQL server binaries
+        if: ${{ !cancelled() }}
         run: |
           pg_bin="$(find /usr/lib/postgresql -path '*/bin/initdb' -type f 2>/dev/null | sort -V | tail -n 1 | xargs -r dirname || true)"
           if [ -z "$pg_bin" ]; then
@@ -2218,6 +2219,7 @@ jobs:
         env:
           CI_SEALED_STEP: Install PostgreSQL server binaries
       - name: Check the UI performance budget
+        if: ${{ !cancelled() }}
         env:
           BASE_SHA: ${{ inputs.base }}
           CI_SEALED_STEP: Check the UI performance budget
