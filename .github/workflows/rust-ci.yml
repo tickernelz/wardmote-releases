@@ -2222,6 +2222,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           BASE_SHA: ${{ inputs.base }}
+          CI_SEALED_DIAGNOSTICS: ${{ runner.temp }}/ui-perf-diagnostics.txt
           CI_SEALED_STEP: Check the UI performance budget
         run: |
           if [ -n "$BASE_SHA" ] && ! printf '%s' "$BASE_SHA" | grep -Eqx '[0-9a-f]{40}'; then
@@ -2229,6 +2230,7 @@ jobs:
             exit 1
           fi
           report_dir="$RUNNER_TEMP/ui-perf"
+          status=0
           node scripts/measure-ui-perf.mjs \
             --binary "$PWD/target/debug/wardmote" \
             --no-build \
@@ -2238,7 +2240,12 @@ jobs:
             --api-samples 10 \
             --budget tests/perf/ui/budget.json \
             --locked-main-sha "$BASE_SHA" \
-            --out "$report_dir"
+            --out "$report_dir" || status=$?
+          if [ "$status" -ne 0 ] && [ -s "$report_dir/report.json" ]; then
+            jq -r '.budgetCheck.failures[]? | "test target failed: ui-perf:\([.name, .actual, .limit] | map(tostring | gsub("[^A-Za-z0-9_.-]"; "-")) | join(":") | .[0:100]) (exit 1)"' \
+              "$report_dir/report.json" > "$CI_SEALED_DIAGNOSTICS" || true
+          fi
+          exit "$status"
       - name: Upload the UI performance report (seal)
         if: always()
         shell: bash
