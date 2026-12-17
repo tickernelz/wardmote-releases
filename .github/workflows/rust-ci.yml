@@ -3581,7 +3581,7 @@ jobs:
           doc_text = []
           doc_events = []
           for line in doc_tests.stdout.splitlines():
-              crate = re.fullmatch(r"\s*Doc-tests (\S+)", line)
+              crate = re.fullmatch(r"\s*Doc-tests (\S+)", re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", line))
               if crate:
                   doc_text.append(line)
                   current = {"package": library_package.get(crate.group(1), crate.group(1)), "target": crate.group(1), "kind": "doc", "events": []}
