@@ -20,7 +20,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: rust-ci-${{ inputs.ref }}-${{ inputs.sha }}
+  group: rust-ci-${{ inputs.ref }}
   cancel-in-progress: true
 env:
   CARGO_TERM_COLOR: always
