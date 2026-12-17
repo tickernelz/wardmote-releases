@@ -2675,19 +2675,10 @@ jobs:
             rust-ci-v3-${{ runner.os }}-main-check-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
         env:
           CI_LOG_PASSPHRASE: ""
-      - name: Refresh restored target timestamps
-        if: steps.cargo-cache.outputs.cache-hit == 'true'
-        run: |
-          if [ -d target/debug/.fingerprint ]; then
-            find target/debug/.fingerprint -type f -exec touch -d '2030-01-01' {} +
-          fi
-        env:
-          CI_SEALED_STEP: Refresh restored target timestamps
-      - name: Invalidate fallback restored target
-        if: steps.cargo-cache.outputs.cache-hit != 'true'
+      - name: Align restored target timestamps
         run: bash .github/scripts/rust-ci-invalidate-fallback.sh
         env:
-          CI_SEALED_STEP: Invalidate fallback restored target
+          CI_SEALED_STEP: Align restored target timestamps
       - name: Fetch locked crates
         run: cargo fetch --locked
         env:
@@ -2988,19 +2979,10 @@ jobs:
             rust-ci-v3-${{ runner.os }}-main-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
         env:
           CI_LOG_PASSPHRASE: ""
-      - name: Refresh restored target timestamps
-        if: steps.cargo-cache.outputs.cache-hit == 'true'
-        run: |
-          if [ -d target/debug/.fingerprint ]; then
-            find target/debug/.fingerprint -type f -exec touch -d '2030-01-01' {} +
-          fi
-        env:
-          CI_SEALED_STEP: Refresh restored target timestamps
-      - name: Invalidate fallback restored target
-        if: steps.cargo-cache.outputs.cache-hit != 'true'
+      - name: Align restored target timestamps
         run: bash .github/scripts/rust-ci-invalidate-fallback.sh
         env:
-          CI_SEALED_STEP: Invalidate fallback restored target
+          CI_SEALED_STEP: Align restored target timestamps
       - name: Fetch locked crates
         run: cargo fetch --locked
         env:
@@ -3385,19 +3367,10 @@ jobs:
             rust-ci-v3-${{ runner.os }}-main-test-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
         env:
           CI_LOG_PASSPHRASE: ""
-      - name: Refresh restored target timestamps
-        if: steps.cargo-cache.outputs.cache-hit == 'true'
-        run: |
-          if [ -d target/debug/.fingerprint ]; then
-            find target/debug/.fingerprint -type f -exec touch -d '2030-01-01' {} +
-          fi
-        env:
-          CI_SEALED_STEP: Refresh restored target timestamps
-      - name: Invalidate fallback restored target
-        if: steps.cargo-cache.outputs.cache-hit != 'true'
+      - name: Align restored target timestamps
         run: bash .github/scripts/rust-ci-invalidate-fallback.sh
         env:
-          CI_SEALED_STEP: Invalidate fallback restored target
+          CI_SEALED_STEP: Align restored target timestamps
       - name: Fetch locked crates
         run: cargo fetch --locked
         env:
@@ -3790,19 +3763,10 @@ jobs:
             rust-ci-v3-${{ runner.os }}-main-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
         env:
           CI_LOG_PASSPHRASE: ""
-      - name: Refresh restored target timestamps
-        if: steps.cargo-cache.outputs.cache-hit == 'true'
-        run: |
-          if [ -d target/debug/.fingerprint ]; then
-            find target/debug/.fingerprint -type f -exec touch -d '2030-01-01' {} +
-          fi
-        env:
-          CI_SEALED_STEP: Refresh restored target timestamps
-      - name: Invalidate fallback restored target
-        if: steps.cargo-cache.outputs.cache-hit != 'true'
+      - name: Align restored target timestamps
         run: bash .github/scripts/rust-ci-invalidate-fallback.sh
         env:
-          CI_SEALED_STEP: Invalidate fallback restored target
+          CI_SEALED_STEP: Align restored target timestamps
       - name: Fetch locked crates
         run: cargo fetch --locked
         env:
@@ -4163,19 +4127,10 @@ jobs:
             rust-ci-v3-${{ runner.os }}-main-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
         env:
           CI_LOG_PASSPHRASE: ""
-      - name: Refresh restored target timestamps
-        if: steps.cargo-cache.outputs.cache-hit == 'true'
-        run: |
-          if [ -d target/debug/.fingerprint ]; then
-            find target/debug/.fingerprint -type f -exec touch -d '2030-01-01' {} +
-          fi
-        env:
-          CI_SEALED_STEP: Refresh restored target timestamps
-      - name: Invalidate fallback restored target
-        if: steps.cargo-cache.outputs.cache-hit != 'true'
+      - name: Align restored target timestamps
         run: bash .github/scripts/rust-ci-invalidate-fallback.sh
         env:
-          CI_SEALED_STEP: Invalidate fallback restored target
+          CI_SEALED_STEP: Align restored target timestamps
       - name: Fetch locked crates
         run: cargo fetch --locked
         env:
