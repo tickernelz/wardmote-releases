@@ -35,17 +35,137 @@ permissions:
 env:
   NPM_PUBLISH_VERIFY_ATTEMPTS: "180"
   NPM_PUBLISH_VERIFY_DELAY_SECONDS: "10"
+  CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
 defaults:
   run:
-    shell: bash
+    shell: ci-sealed {0}
 jobs:
   release:
     name: Publish npm packages
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      - name: Install the sealed step shell
+        shell: bash
+        run: |
+          sudo tee /usr/local/bin/ci-sealed >/dev/null <<'CI_SEALED_SHELL'
+          #!/usr/bin/env bash
+          set -uo pipefail
+
+          log_dir="${CI_SEALED_LOG_DIR:-${RUNNER_TEMP:-/tmp}/sealed-logs}"
+          artifact_dir="${CI_SEALED_ARTIFACT_DIR:-${RUNNER_TEMP:-/tmp}/sealed-artifacts}"
+          passphrase="${CI_LOG_PASSPHRASE:-}"
+
+          die() {
+            printf 'ci-sealed: %s\n' "$1" >&2
+            exit 97
+          }
+
+          usage() {
+            cat <<'EOF'
+          Usage:
+            ci-sealed <script>      Run a workflow step script with its output sealed.
+            ci-sealed --seal-pending
+            ci-sealed --seal-artifact
+
+          Runs each step with bash -e -o pipefail, writes everything it prints to a log
+          file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
+          as the step ends, and prints only the step name, exit code and duration.
+          --seal-pending encrypts plain logs a killed step left behind.
+          --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
+          allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
+          EOF
+          }
+
+          encrypt() {
+            gpg --batch --yes --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 \
+              --symmetric --cipher-algo AES256 --output "$2" "$1" 3<<<"$passphrase"
+          }
+
+          seal_pending() {
+            local file
+            for file in "$log_dir"/*.log "$log_dir"/*.summary.md; do
+              [ -f "$file" ] || continue
+              encrypt "$file" "$file.gpg" || die "could not seal a log file."
+              rm -f "$file"
+            done
+          }
+
+          next_log() {
+            local label="$1" count_file="$log_dir/.count" count slug
+            count="$(cat "$count_file" 2>/dev/null || printf '0')"
+            count=$((count + 1))
+            printf '%s' "$count" >"$count_file"
+            slug="$(printf '%s' "$label" | tr -cs 'A-Za-z0-9._-' '-' | cut -c1-60)"
+            printf '%s/%03d-%s.log\n' "$log_dir" "$count" "${slug%-}"
+          }
+
+          run_step() {
+            local script="$1" label log status start
+            label="${CI_SEALED_STEP:-${GITHUB_ACTION:-step}}"
+            log="$(next_log "$label")"
+            start=$SECONDS
+            env -u CI_LOG_PASSPHRASE GITHUB_STEP_SUMMARY="${log%.log}.summary.md" \
+              bash --noprofile --norc -e -o pipefail "$script" </dev/null >"$log" 2>&1
+            status=$?
+            seal_pending
+            printf '%s: exit %d after %ds (output sealed)\n' "$label" "$status" "$((SECONDS - start))"
+            return "$status"
+          }
+
+          seal_artifact() {
+            local name="${CI_SEALED_ARTIFACT:-}" line match log status
+            local -a paths=()
+            [ -n "$name" ] || die "CI_SEALED_ARTIFACT is empty."
+            while IFS= read -r line; do
+              line="${line#"${line%%[![:space:]]*}"}"
+              line="${line%"${line##*[![:space:]]}"}"
+              [ -n "$line" ] || continue
+              case "$line" in
+                "~/"*) line="$HOME/${line#"~/"}" ;;
+              esac
+              while IFS= read -r match; do
+                [ -e "$match" ] && paths+=("$match")
+              done < <(compgen -G "$line" || true)
+            done <<<"${CI_SEALED_PATHS:-}"
+            if [ "${#paths[@]}" -eq 0 ]; then
+              printf '%s: nothing to seal\n' "$name"
+              return 0
+            fi
+            log="$(next_log "seal-$name")"
+            tar -czf - -- "${paths[@]}" 2>>"$log" | encrypt - "$artifact_dir/$name"
+            status=$?
+            seal_pending
+            [ "$status" -eq 0 ] || die "could not seal artifact $name."
+            printf '%s: sealed\n' "$name"
+          }
+
+          case "${1:-}" in
+            -h | --help)
+              usage
+              exit 0
+              ;;
+            "")
+              usage >&2
+              exit 2
+              ;;
+          esac
+
+          [ -n "$passphrase" ] || die "CI_LOG_PASSPHRASE is empty; refusing to produce output that cannot be sealed."
+          command -v gpg >/dev/null 2>&1 || die "gpg is not installed."
+          mkdir -p "$log_dir" "$artifact_dir"
+
+          case "$1" in
+            --seal-pending) seal_pending ;;
+            --seal-artifact) seal_artifact ;;
+            -*) die "unknown option $1" ;;
+            *) run_step "$1" ;;
+          esac
+          CI_SEALED_SHELL
+          sudo chmod 755 /usr/local/bin/ci-sealed
       - name: Check out the source
         env:
+          CI_SEALED_STEP: Check out the source
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "0"
@@ -77,34 +197,42 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
-          version: 11.29.1
+          version: 9.15.4
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 26
+          node-version: 24
           cache: pnpm
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Resolve release parameters
         id: params
         env:
           INPUT_TAG: ${{ inputs.tag }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_AUTH: ${{ inputs.auth }}
+          CI_SEALED_STEP: Resolve release parameters
         run: ./scripts/release-tag-gate.sh resolve >> "$GITHUB_OUTPUT"
       - name: Require the resolved version to match the tag
         env:
           RELEASE_TAG: ${{ inputs.tag }}
           RELEASE_VERSION: ${{ steps.params.outputs.version }}
+          CI_SEALED_STEP: Require the resolved version to match the tag
         run: test "v$RELEASE_VERSION" = "$RELEASE_TAG"
       - name: Require the tag on the source commit
         if: ${{ !inputs.dry_run }}
         env:
           RELEASE_TAG: ${{ inputs.tag }}
           RELEASE_SHA: ${{ inputs.sha }}
+          CI_SEALED_STEP: Require the tag on the source commit
         run: ./scripts/release-tag-gate.sh require-tag-commit "$RELEASE_TAG" "$RELEASE_SHA"
       - name: Require the commit on main
         if: ${{ !inputs.dry_run }}
         env:
           RELEASE_SHA: ${{ inputs.sha }}
+          CI_SEALED_STEP: Require the commit on main
         run: ./scripts/release-tag-gate.sh require-main-ancestor "$RELEASE_SHA"
       - name: Require green CI on the commit
         if: ${{ !inputs.dry_run }}
@@ -112,11 +240,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_CI_REPO: ${{ github.repository }}
           RELEASE_SHA: ${{ inputs.sha }}
+          CI_SEALED_STEP: Require green CI on the commit
         run: ./scripts/release-tag-gate.sh require-green-ci "$RELEASE_CI_REPO" "$RELEASE_SHA"
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+        env:
+          CI_SEALED_STEP: Install dependencies
       - name: Cache the runner crate build
-        uses: actions/cache@v6
+        uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry/index
@@ -126,8 +257,12 @@ jobs:
           key: release-cargo-${{ runner.os }}-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock') }}
           restore-keys: |
             release-cargo-${{ runner.os }}-
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Install npm with OIDC dist-tag support
         run: npm install -g npm@11.21.2
+        env:
+          CI_SEALED_STEP: Install npm with OIDC dist-tag support
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -137,6 +272,7 @@ jobs:
           RELEASE_PROVENANCE: "false"
           RELEASE_GITHUB_REPO: ${{ github.repository }}
           RELEASE_OBFUSCATE: ${{ vars.RELEASE_OBFUSCATE || 'true' }}
+          CI_SEALED_STEP: Release
         run: |
           args=(--version "$RELEASE_VERSION")
           if [ "$RELEASE_DRY_RUN" = "true" ]; then
@@ -152,3 +288,19 @@ jobs:
             tail -n 300 "$f" | sed -E \
               -e 's#((authorization|_authToken|_auth|node_auth_token|npm_token)"?[[:space:]]*[:=][[:space:]]*"?)(Bearer[[:space:]]+)?[^",[:space:]]+#\1***REDACTED***#Ig'
           done
+        env:
+          CI_SEALED_STEP: Dump npm debug logs
+      - name: Seal leftover step logs
+        if: always()
+        shell: bash
+        run: ci-sealed --seal-pending
+      - name: Upload the sealed logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sealed-logs-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/sealed-logs/*.gpg
+          if-no-files-found: ignore
+          retention-days: 14
+        env:
+          CI_LOG_PASSPHRASE: ""
