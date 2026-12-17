@@ -3799,6 +3799,9 @@ jobs:
           CI_SEALED_STEP: Record the source inventory
         run: target/debug/wm-verify inventory --source "$SOURCE_SHA" > "$RUNNER_TEMP/verifier-reports/inventory.json"
       - name: Run the verifier oracles in parallel
+        env:
+          CI_SEALED_DIAGNOSTICS: ${{ runner.temp }}/verifier-oracle-diagnostics.txt
+          CI_SEALED_STEP: Run the verifier oracles in parallel
         run: |
           python3 - <<'PY'
           import os
@@ -3818,17 +3821,19 @@ jobs:
               process = subprocess.run(["bash", "-c", command], capture_output=True, text=True)
               return name, process.returncode, process.stderr
 
-          failed = False
+          failed = []
           with ThreadPoolExecutor(max_workers=2) as pool:
               for name, code, stderr in pool.map(run, commands):
                   if code != 0:
-                      failed = True
+                      failed.append((name, code if code >= 0 else 128 - code))
                       sys.stderr.write(f"verifier oracle failed: {name} (exit {code})\n{stderr}\n")
           if failed:
+              if os.environ.get("CI_SEALED_DIAGNOSTICS"):
+                  with open(os.environ["CI_SEALED_DIAGNOSTICS"], "w") as diagnostics:
+                      for name, code in failed:
+                          diagnostics.write(f"test target failed: verifier-oracle:{name} (exit {code})\n")
               raise SystemExit(1)
           PY
-        env:
-          CI_SEALED_STEP: Run the verifier oracles in parallel
       - name: Upload verifier reports (seal)
         if: always()
         shell: bash
@@ -4192,6 +4197,7 @@ jobs:
           CI_SEALED_STEP: Prepare the verifier report directory
       - name: Run the predecessor oracles in parallel
         env:
+          CI_SEALED_DIAGNOSTICS: ${{ runner.temp }}/predecessor-oracle-diagnostics.txt
           PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
           NATIVE_BINARY: ${{ github.workspace }}/target/debug/wardmote
           WM_VERIFY_SOURCE: ${{ env.PREDECESSOR_SHA }}
@@ -4217,13 +4223,17 @@ jobs:
               process = subprocess.run(["bash", "-c", command], capture_output=True, text=True)
               return name, process.returncode, process.stderr
 
-          failed = False
+          failed = []
           with ThreadPoolExecutor(max_workers=2) as pool:
               for name, code, stderr in pool.map(run, commands):
                   if code != 0:
-                      failed = True
+                      failed.append((name, code if code >= 0 else 128 - code))
                       sys.stderr.write(f"predecessor oracle failed: {name} (exit {code})\n{stderr}\n")
           if failed:
+              if os.environ.get("CI_SEALED_DIAGNOSTICS"):
+                  with open(os.environ["CI_SEALED_DIAGNOSTICS"], "w") as diagnostics:
+                      for name, code in failed:
+                          diagnostics.write(f"test target failed: predecessor-oracle:{name} (exit {code})\n")
               raise SystemExit(1)
           PY
       - name: Upload verifier predecessor reports (seal)
