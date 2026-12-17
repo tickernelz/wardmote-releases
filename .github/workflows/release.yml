@@ -67,13 +67,19 @@ jobs:
             ci-sealed <script>      Run a workflow step script with its output sealed.
             ci-sealed --seal-pending
             ci-sealed --seal-artifact
+            ci-sealed --unseal-artifact
 
           Runs each step with bash -e -o pipefail, writes everything it prints to a log
           file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
-          as the step ends, and prints only the step name, exit code and duration.
+          as the step ends, and prints only the step name, exit code and duration. A
+          failed step that sets CI_SEALED_DIAGNOSTICS also prints allowlisted diagnostic
+          lines (`test target failed: <name> (exit N)` and `test <name> ... FAILED`)
+          from that file; everything else stays sealed.
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
+          --unseal-artifact decrypts every .gpg tarball under CI_SEALED_FROM and unpacks it
+          into the workspace, restoring the paths --seal-artifact packed.
           EOF
           }
 
@@ -100,16 +106,100 @@ jobs:
             printf '%s/%03d-%s.log\n' "$log_dir" "$count" "${slug%-}"
           }
 
+          clear_diagnostics() {
+            local file="${CI_SEALED_DIAGNOSTICS:-}"
+            if [ -n "$file" ] && [ -f "$file" ]; then
+              rm -f -- "$file"
+            fi
+          }
+
+          print_diagnostics() {
+            local extracted="${1:-}" file line total
+            local -a valid=()
+            for file in "$extracted" "${CI_SEALED_DIAGNOSTICS:-}"; do
+              if [ -z "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ]; then
+                continue
+              fi
+              total=0
+              while IFS= read -r line || [ -n "$line" ]; do
+                total=$((total + 1))
+                [ "$total" -le 1000 ] || break
+                [ "${#line}" -le 200 ] || continue
+                if [[ "$line" =~ ^test\ target\ failed:\ [A-Za-z0-9_.:-]{1,120}\ \(exit\ [0-9]{1,3}\)$ ]] ||
+                  [[ "$line" =~ ^test\ [A-Za-z0-9_.:-]{1,160}(\ - should\ panic)?\ \.\.\.\ FAILED$ ]] ||
+                  [[ "$line" =~ ^rustc\ error\ (E[0-9]{4}|-)\ at\ [A-Za-z0-9_./-]{1,160}:[0-9]{1,6}:[0-9]{1,5}$ ]] ||
+                  [[ "$line" =~ ^rustc\ lint\ [a-z0-9_:-]{1,80}$ ]] ||
+                  [[ "$line" =~ ^rustc\ could\ not\ compile\ [A-Za-z0-9_-]{1,80}$ ]] ||
+                  [[ "$line" =~ ^rustfmt\ diff\ at\ [A-Za-z0-9_./-]{1,160}:[0-9]{1,6}$ ]]; then
+                  valid+=("$line")
+                fi
+                [ "${#valid[@]}" -lt 100 ] || break
+              done <"$file"
+              [ "${#valid[@]}" -lt 100 ] || break
+            done
+            if [ "${#valid[@]}" -gt 0 ]; then
+              printf 'ci-sealed diagnostics:\n'
+              printf '%s\n' "${valid[@]}"
+            fi
+            return 0
+          }
+
+          extract_rustc_diagnostics() {
+            local log="$1" out="$2" line pending="" code="" workspace="${GITHUB_WORKSPACE:-$PWD}/" path
+            : >"$out"
+            grep -a -E '^(error(\[E[0-9]{4}\])?: |warning(\[[A-Za-z0-9_-]+\])?: |  *--> |  *= note: |Diff in )' "$log" 2>/dev/null |
+              head -n 5000 |
+              while IFS= read -r line; do
+                if [[ "$line" =~ ^error\[(E[0-9]{4})\]:\  ]]; then
+                  pending=1
+                  code="${BASH_REMATCH[1]}"
+                elif [[ "$line" =~ ^error:\ could\ not\ compile\ \`([A-Za-z0-9_-]{1,80})\` ]]; then
+                  printf 'rustc could not compile %s\n' "${BASH_REMATCH[1]}" >>"$out"
+                  pending=""
+                elif [[ "$line" =~ ^error:\ aborting ]]; then
+                  pending=""
+                elif [[ "$line" =~ ^error:\  ]]; then
+                  pending=1
+                  code="-"
+                elif [[ "$line" =~ ^warning ]]; then
+                  pending=""
+                elif [[ "$line" =~ ^\ +--\>\ (.+):([0-9]+):([0-9]+)$ ]]; then
+                  if [ -n "$pending" ]; then
+                    path="${BASH_REMATCH[1]#"$workspace"}"
+                    printf 'rustc error %s at %s:%s:%s\n' "$code" "$path" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" >>"$out"
+                    pending=""
+                  fi
+                elif [[ "$line" =~ ^\ +=\ note:\ \`-D\ ([a-z0-9_:-]+)\` ]] ||
+                  [[ "$line" =~ ^\ +=\ note:\ \`#\[deny\(([a-z0-9_:-]+)\)\]\` ]]; then
+                  printf 'rustc lint %s\n' "${BASH_REMATCH[1]}" >>"$out"
+                elif [[ "$line" =~ ^Diff\ in\ (.+):([0-9]+):$ ]]; then
+                  path="${BASH_REMATCH[1]#"$workspace"}"
+                  printf 'rustfmt diff at %s:%s\n' "$path" "${BASH_REMATCH[2]}" >>"$out"
+                fi
+              done
+            return 0
+          }
+
           run_step() {
-            local script="$1" label log status start
+            local script="$1" label log status start rustc_file=""
             label="${CI_SEALED_STEP:-${GITHUB_ACTION:-step}}"
             log="$(next_log "$label")"
+            clear_diagnostics
             start=$SECONDS
             env -u CI_LOG_PASSPHRASE GITHUB_STEP_SUMMARY="${log%.log}.summary.md" \
               bash --noprofile --norc -e -o pipefail "$script" </dev/null >"$log" 2>&1
             status=$?
+            if [ "$status" -ne 0 ]; then
+              rustc_file="$(mktemp "${RUNNER_TEMP:-/tmp}/ci-sealed-rustc.XXXXXX")"
+              extract_rustc_diagnostics "$log" "$rustc_file"
+            fi
             seal_pending
             printf '%s: exit %d after %ds (output sealed)\n' "$label" "$status" "$((SECONDS - start))"
+            if [ "$status" -ne 0 ]; then
+              print_diagnostics "$rustc_file"
+            fi
+            [ -z "$rustc_file" ] || rm -f -- "$rustc_file"
+            clear_diagnostics
             return "$status"
           }
 
@@ -140,6 +230,23 @@ jobs:
             printf '%s: sealed\n' "$name"
           }
 
+          unseal_artifact() {
+            local from="${CI_SEALED_FROM:-}" file log status count=0
+            [ -n "$from" ] || die "CI_SEALED_FROM is empty."
+            log="$(next_log "unseal-$(basename "$from")")"
+            while IFS= read -r -d '' file; do
+              gpg --batch --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<<"$passphrase" 2>>"$log" |
+                tar -xzf - --no-same-owner -C "${GITHUB_WORKSPACE:-$PWD}" 2>>"$log"
+              status=$?
+              [ "$status" -eq 0 ] || break
+              count=$((count + 1))
+            done < <(find "$from" -type f -name '*.gpg' -print0 | sort -z)
+            seal_pending
+            [ "${status:-0}" -eq 0 ] || die "could not unseal an artifact from $(basename "$from")."
+            [ "$count" -gt 0 ] || die "no sealed artifact under $(basename "$from")."
+            printf '%s: unsealed %d artifact(s)\n' "$(basename "$from")" "$count"
+          }
+
           case "${1:-}" in
             -h | --help)
               usage
@@ -151,6 +258,13 @@ jobs:
               ;;
           esac
 
+          if [ "${CI_SEALED_OPEN:-}" = true ]; then
+            case "$1" in
+              -*) die "unknown option $1; a workflow with CI_SEALED_OPEN has no sealed logs or artifacts" ;;
+            esac
+            exec env -u CI_LOG_PASSPHRASE bash --noprofile --norc -e -o pipefail "$1" </dev/null
+          fi
+
           [ -n "$passphrase" ] || die "CI_LOG_PASSPHRASE is empty; refusing to produce output that cannot be sealed."
           command -v gpg >/dev/null 2>&1 || die "gpg is not installed."
           mkdir -p "$log_dir" "$artifact_dir"
@@ -158,6 +272,7 @@ jobs:
           case "$1" in
             --seal-pending) seal_pending ;;
             --seal-artifact) seal_artifact ;;
+            --unseal-artifact) unseal_artifact ;;
             -*) die "unknown option $1" ;;
             *) run_step "$1" ;;
           esac
@@ -197,13 +312,13 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
-          version: 9.15.4
+          version: 11.29.1
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           cache: pnpm
         env:
           CI_LOG_PASSPHRASE: ""
@@ -247,7 +362,7 @@ jobs:
         env:
           CI_SEALED_STEP: Install dependencies
       - name: Cache the runner crate build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index
