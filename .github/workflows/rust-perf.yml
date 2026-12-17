@@ -446,3 +446,85 @@ jobs:
             ${{ runner.temp }}/work/sweep/load-sweep.json
           if-no-files-found: ignore
           retention-days: 14
+  verdict:
+    name: Reconcile the evidence and report the qualification verdict
+    needs: measure
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BASELINE_SHA: ${{ inputs.baseline }}
+      CANDIDATE_SHA: ${{ inputs.sha }}
+    steps:
+      - name: Check out the source
+        env:
+          SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          SOURCE_SHA: ${{ inputs.sha }}
+          SOURCE_FETCH_DEPTH: "0"
+          SOURCE_FETCH_TAGS: "false"
+        run: |
+          if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
+            echo "the sha input must be a full 40-character commit sha"
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/source-deploy-key"
+          known_hosts="$RUNNER_TEMP/source-known-hosts"
+          trap 'rm -f "$key"' EXIT
+          printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
+          printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts"
+          git init --quiet "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git remote add origin git@github.com:tickernelz/wardmote.git
+          if [ "$SOURCE_FETCH_DEPTH" = 0 ]; then
+            git fetch --quiet --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+          else
+            tags=--no-tags
+            [ "$SOURCE_FETCH_TAGS" = true ] && tags=--tags
+            git fetch --quiet "$tags" --depth="$SOURCE_FETCH_DEPTH" origin "$SOURCE_SHA"
+          fi
+          git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
+          git checkout --quiet --detach "$SOURCE_SHA"
+      - name: Download the measured binaries
+        uses: actions/download-artifact@v7
+        with:
+          name: perf-bin
+          path: perf-bin
+      - name: Download the measurement evidence
+        uses: actions/download-artifact@v7
+        with:
+          pattern: perf-evidence-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/downloaded
+      - name: Freeze the evidence and qualify the candidate
+        run: |
+          chmod +x perf-bin/wm-verify
+          echo perf-bin >> .git/info/exclude
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          evidence="$RUNNER_TEMP/downloaded/evidence"
+          test -d "$evidence"
+          git worktree add --detach "$RUNNER_TEMP/baseline" "$BASELINE_SHA"
+          mkdir -p "$RUNNER_TEMP/verdict"
+          profiles=startup-readiness,idle-footprint,backlog-burst,api-mixed,recovery-crash-matrix,stability-soak,ci-matched-cohort
+          freeze=0
+          perf-bin/wm-verify freeze --source "$BASELINE_SHA" --profiles "$profiles" \
+            --candidate "$CANDIDATE_SHA" --checkout "$RUNNER_TEMP/baseline" --candidate-checkout "$PWD" \
+            --evidence "$evidence" --out "$RUNNER_TEMP/verdict/bundle.json" \
+            > "$RUNNER_TEMP/verdict/freeze.json" || freeze=$?
+          jq '{complete, qualification_ready, missing_proof, contradictions, mutable, rejected_endpoints, overclaimed_qualification}' "$RUNNER_TEMP/verdict/freeze.json" || true
+          qualify=0
+          perf-bin/wm-verify qualify --profiles "$profiles" --soak-hours 72 --ci-pairs 20 --require all \
+            --manifest "$RUNNER_TEMP/verdict/bundle.json" \
+            > "$RUNNER_TEMP/verdict/qualify.json" || qualify=$?
+          jq -r '.gates | to_entries[] | "\(.key) passed=\(.value.passed) \(.value.reasons // [] | join("; "))"' "$RUNNER_TEMP/verdict/qualify.json" || true
+          jq '{passed, qualification_eligible, failures}' "$RUNNER_TEMP/verdict/qualify.json" || true
+          echo "freeze_exit=$freeze qualify_exit=$qualify"
+      - name: Upload the verdict
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-verdict
+          path: ${{ runner.temp }}/verdict
+          if-no-files-found: ignore
+          retention-days: 14
