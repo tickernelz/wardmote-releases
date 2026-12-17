@@ -4162,7 +4162,7 @@ jobs:
 
           libtest_json = ["-Z", "unstable-options", "--format", "json", "--report-time"]
           report_targets = []
-          report_path = runner_temp / "ci-reports" / "cargo-test.json"
+          report_path = Path(".ci-handoff") / "cargo-workspace" / "cargo-test.json"
 
           def write_report():
               report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -4258,26 +4258,22 @@ jobs:
               flush_diagnostics()
               raise SystemExit(doc_code)
           PY
-      - name: Publish the test reports
-        if: ${{ !cancelled() }}
-        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --cargo "cargo-test=$RUNNER_TEMP/ci-reports/cargo-test.json"
-        env:
-          CI_SEALED_STEP: Publish the test reports
-      - name: Upload the test reports (seal)
+      - name: Hand the raw test report to the report job (seal)
         if: ${{ !cancelled() }}
         shell: bash
         env:
-          CI_SEALED_ARTIFACT: test-test-reports.tar.gz.gpg
-          CI_SEALED_PATHS: ${{ runner.temp }}/test-reports/
+          CI_SEALED_ARTIFACT: test-1.tar.gz.gpg
+          CI_SEALED_PATHS: .ci-handoff/cargo-workspace/
         run: ci-sealed --seal-artifact
-      - name: Upload the test reports
+      - name: Hand the raw test report to the report job
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: test-reports-rust-tests
-          path: ${{ runner.temp }}/sealed-artifacts/test-test-reports.tar.gz.gpg
+          name: cargo-test-report-workspace
+          path: ${{ runner.temp }}/sealed-artifacts/test-1.tar.gz.gpg
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
+          overwrite: true
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Record cached source revision
@@ -4306,6 +4302,617 @@ jobs:
           CACHE_PREFIX: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-test-opt1-
           CI_SEALED_STEP: Prune older Cargo caches
         run: bash .github/scripts/rust-ci-prune-caches.sh keep 1
+      - name: Seal leftover step logs
+        if: always()
+        shell: bash
+        run: ci-sealed --seal-pending
+      - name: Upload the sealed logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sealed-logs-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/sealed-logs/*.gpg
+          if-no-files-found: ignore
+          retention-days: 14
+        env:
+          CI_LOG_PASSPHRASE: ""
+  runner-tests:
+    name: Runner tests
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: write
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+    steps:
+      - name: Install the sealed step shell
+        shell: bash
+        run: |
+          sudo tee /usr/local/bin/ci-sealed >/dev/null <<'CI_SEALED_SHELL'
+          #!/usr/bin/env bash
+          set -uo pipefail
+
+          log_dir="${CI_SEALED_LOG_DIR:-${RUNNER_TEMP:-/tmp}/sealed-logs}"
+          artifact_dir="${CI_SEALED_ARTIFACT_DIR:-${RUNNER_TEMP:-/tmp}/sealed-artifacts}"
+          passphrase="${CI_LOG_PASSPHRASE:-}"
+
+          die() {
+            printf 'ci-sealed: %s\n' "$1" >&2
+            exit 97
+          }
+
+          usage() {
+            cat <<'EOF'
+          Usage:
+            ci-sealed <script>      Run a workflow step script with its output sealed.
+            ci-sealed --seal-pending
+            ci-sealed --seal-artifact
+            ci-sealed --unseal-artifact
+
+          Runs each step with bash -e -o pipefail, writes everything it prints to a log
+          file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
+          as the step ends, and prints only the step name, exit code and duration. A
+          failed step that sets CI_SEALED_DIAGNOSTICS also prints allowlisted diagnostic
+          lines (`test target failed: <name> (exit N)` and `test <name> ... FAILED`)
+          from that file; everything else stays sealed.
+          --seal-pending encrypts plain logs a killed step left behind.
+          --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
+          allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
+          --unseal-artifact decrypts every .gpg tarball under CI_SEALED_FROM and unpacks it
+          into the workspace, restoring the paths --seal-artifact packed.
+          EOF
+          }
+
+          encrypt() {
+            gpg --batch --yes --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 \
+              --symmetric --cipher-algo AES256 --output "$2" "$1" 3<<<"$passphrase"
+          }
+
+          seal_pending() {
+            local file
+            for file in "$log_dir"/*.log "$log_dir"/*.summary.md; do
+              [ -f "$file" ] || continue
+              encrypt "$file" "$file.gpg" || die "could not seal a log file."
+              rm -f "$file"
+            done
+          }
+
+          next_log() {
+            local label="$1" count_file="$log_dir/.count" count slug
+            count="$(cat "$count_file" 2>/dev/null || printf '0')"
+            count=$((count + 1))
+            printf '%s' "$count" >"$count_file"
+            slug="$(printf '%s' "$label" | tr -cs 'A-Za-z0-9._-' '-' | cut -c1-60)"
+            printf '%s/%03d-%s.log\n' "$log_dir" "$count" "${slug%-}"
+          }
+
+          clear_diagnostics() {
+            local file="${CI_SEALED_DIAGNOSTICS:-}"
+            if [ -n "$file" ] && [ -f "$file" ]; then
+              rm -f -- "$file"
+            fi
+          }
+
+          print_diagnostics() {
+            local file="${CI_SEALED_DIAGNOSTICS:-}" line total=0
+            local -a valid=()
+            if [ -z "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ]; then
+              return 0
+            fi
+            while IFS= read -r line || [ -n "$line" ]; do
+              total=$((total + 1))
+              [ "$total" -le 1000 ] || break
+              [ "${#line}" -le 200 ] || continue
+              if [[ "$line" =~ ^test\ target\ failed:\ [A-Za-z0-9_.:-]{1,120}\ \(exit\ [0-9]{1,3}\)$ ]] ||
+                [[ "$line" =~ ^test\ [A-Za-z0-9_.:-]{1,160}(\ - should\ panic)?\ \.\.\.\ FAILED$ ]]; then
+                valid+=("$line")
+              fi
+              [ "${#valid[@]}" -lt 100 ] || break
+            done <"$file"
+            if [ "${#valid[@]}" -gt 0 ]; then
+              printf 'ci-sealed diagnostics:\n'
+              printf '%s\n' "${valid[@]}"
+            fi
+            return 0
+          }
+
+          run_step() {
+            local script="$1" label log status start
+            label="${CI_SEALED_STEP:-${GITHUB_ACTION:-step}}"
+            log="$(next_log "$label")"
+            clear_diagnostics
+            start=$SECONDS
+            env -u CI_LOG_PASSPHRASE GITHUB_STEP_SUMMARY="${log%.log}.summary.md" \
+              bash --noprofile --norc -e -o pipefail "$script" </dev/null >"$log" 2>&1
+            status=$?
+            seal_pending
+            printf '%s: exit %d after %ds (output sealed)\n' "$label" "$status" "$((SECONDS - start))"
+            if [ "$status" -ne 0 ]; then
+              print_diagnostics
+            fi
+            clear_diagnostics
+            return "$status"
+          }
+
+          seal_artifact() {
+            local name="${CI_SEALED_ARTIFACT:-}" line match log status
+            local -a paths=()
+            [ -n "$name" ] || die "CI_SEALED_ARTIFACT is empty."
+            while IFS= read -r line; do
+              line="${line#"${line%%[![:space:]]*}"}"
+              line="${line%"${line##*[![:space:]]}"}"
+              [ -n "$line" ] || continue
+              case "$line" in
+                "~/"*) line="$HOME/${line#"~/"}" ;;
+              esac
+              while IFS= read -r match; do
+                [ -e "$match" ] && paths+=("$match")
+              done < <(compgen -G "$line" || true)
+            done <<<"${CI_SEALED_PATHS:-}"
+            if [ "${#paths[@]}" -eq 0 ]; then
+              printf '%s: nothing to seal\n' "$name"
+              return 0
+            fi
+            log="$(next_log "seal-$name")"
+            tar -czf - -- "${paths[@]}" 2>>"$log" | encrypt - "$artifact_dir/$name"
+            status=$?
+            seal_pending
+            [ "$status" -eq 0 ] || die "could not seal artifact $name."
+            printf '%s: sealed\n' "$name"
+          }
+
+          unseal_artifact() {
+            local from="${CI_SEALED_FROM:-}" file log status count=0
+            [ -n "$from" ] || die "CI_SEALED_FROM is empty."
+            log="$(next_log "unseal-$(basename "$from")")"
+            while IFS= read -r -d '' file; do
+              gpg --batch --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<<"$passphrase" 2>>"$log" |
+                tar -xzf - --no-same-owner -C "${GITHUB_WORKSPACE:-$PWD}" 2>>"$log"
+              status=$?
+              [ "$status" -eq 0 ] || break
+              count=$((count + 1))
+            done < <(find "$from" -type f -name '*.gpg' -print0 | sort -z)
+            seal_pending
+            [ "${status:-0}" -eq 0 ] || die "could not unseal an artifact from $(basename "$from")."
+            [ "$count" -gt 0 ] || die "no sealed artifact under $(basename "$from")."
+            printf '%s: unsealed %d artifact(s)\n' "$(basename "$from")" "$count"
+          }
+
+          case "${1:-}" in
+            -h | --help)
+              usage
+              exit 0
+              ;;
+            "")
+              usage >&2
+              exit 2
+              ;;
+          esac
+
+          [ -n "$passphrase" ] || die "CI_LOG_PASSPHRASE is empty; refusing to produce output that cannot be sealed."
+          command -v gpg >/dev/null 2>&1 || die "gpg is not installed."
+          mkdir -p "$log_dir" "$artifact_dir"
+
+          case "$1" in
+            --seal-pending) seal_pending ;;
+            --seal-artifact) seal_artifact ;;
+            --unseal-artifact) unseal_artifact ;;
+            -*) die "unknown option $1" ;;
+            *) run_step "$1" ;;
+          esac
+          CI_SEALED_SHELL
+          sudo chmod 755 /usr/local/bin/ci-sealed
+      - name: Check out the source
+        env:
+          CI_SEALED_STEP: Check out the source
+          SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          SOURCE_SHA: ${{ inputs.sha }}
+          SOURCE_FETCH_DEPTH: "1"
+          SOURCE_FETCH_TAGS: "false"
+        run: |
+          if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
+            echo "the sha input must be a full 40-character commit sha"
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/source-deploy-key"
+          known_hosts="$RUNNER_TEMP/source-known-hosts"
+          trap 'rm -f "$key"' EXIT
+          printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
+          printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts"
+          git init --quiet "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git remote add origin git@github.com:tickernelz/wardmote.git
+          if [ "$SOURCE_FETCH_DEPTH" = 0 ]; then
+            git fetch --quiet --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+          else
+            tags=--no-tags
+            [ "$SOURCE_FETCH_TAGS" = true ] && tags=--tags
+            git fetch --quiet "$tags" --depth="$SOURCE_FETCH_DEPTH" origin "$SOURCE_SHA"
+          fi
+          git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
+          git checkout --quiet --detach "$SOURCE_SHA"
+      - name: Set up the runner Rust toolchain
+        run: |
+          toolchain="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' packages/wardmote-runner/rust-toolchain.toml)"
+          test -n "$toolchain"
+          rustup toolchain install "$toolchain" --profile minimal
+          rustup default "$toolchain"
+          rustc --version
+          cargo --version
+        env:
+          CI_SEALED_STEP: Set up the runner Rust toolchain
+      - name: Restore the runner Cargo cache
+        id: runner-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            packages/wardmote-runner/runner/target
+          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-runner-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock', 'packages/wardmote-runner/rust-toolchain.toml') }}-${{ inputs.sha }}
+          restore-keys: |
+            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-runner-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock', 'packages/wardmote-runner/rust-toolchain.toml') }}
+            rust-ci-v3-${{ runner.os }}-main-runner-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock', 'packages/wardmote-runner/rust-toolchain.toml') }}
+        env:
+          CI_LOG_PASSPHRASE: ""
+      - name: Fetch locked crates
+        run: cargo fetch --locked --manifest-path packages/wardmote-runner/runner/Cargo.toml
+        env:
+          CI_SEALED_STEP: Fetch locked crates
+      - name: Run the runner workspace tests
+        env:
+          CI_SEALED_DIAGNOSTICS: ${{ runner.temp }}/runner-test-diagnostics.txt
+          CI_SEALED_STEP: Run the runner workspace tests
+        run: python3 .github/scripts/cargo-workspace-test-report.py --manifest packages/wardmote-runner/runner/Cargo.toml --out .ci-handoff/cargo-runner/cargo-test.json --diagnostics "$CI_SEALED_DIAGNOSTICS"
+      - name: Hand the raw test report to the report job (seal)
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CI_SEALED_ARTIFACT: runner-tests-1.tar.gz.gpg
+          CI_SEALED_PATHS: .ci-handoff/cargo-runner/
+        run: ci-sealed --seal-artifact
+      - name: Hand the raw test report to the report job
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: cargo-test-report-runner
+          path: ${{ runner.temp }}/sealed-artifacts/runner-tests-1.tar.gz.gpg
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+        env:
+          CI_LOG_PASSPHRASE: ""
+      - name: Save the runner Cargo cache
+        if: ${{ success() && steps.runner-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            packages/wardmote-runner/runner/target
+          key: ${{ steps.runner-cache.outputs.cache-primary-key }}
+        env:
+          CI_LOG_PASSPHRASE: ""
+      - name: Prune older runner Cargo caches
+        if: ${{ success() && steps.runner-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-runner-
+          CI_SEALED_STEP: Prune older runner Cargo caches
+        run: bash .github/scripts/rust-ci-prune-caches.sh keep 1
+      - name: Seal leftover step logs
+        if: always()
+        shell: bash
+        run: ci-sealed --seal-pending
+      - name: Upload the sealed logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sealed-logs-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/sealed-logs/*.gpg
+          if-no-files-found: ignore
+          retention-days: 14
+        env:
+          CI_LOG_PASSPHRASE: ""
+  rust-test-report:
+    name: Rust test report
+    needs:
+      - test
+      - runner-tests
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - name: Install the sealed step shell
+        shell: bash
+        run: |
+          sudo tee /usr/local/bin/ci-sealed >/dev/null <<'CI_SEALED_SHELL'
+          #!/usr/bin/env bash
+          set -uo pipefail
+
+          log_dir="${CI_SEALED_LOG_DIR:-${RUNNER_TEMP:-/tmp}/sealed-logs}"
+          artifact_dir="${CI_SEALED_ARTIFACT_DIR:-${RUNNER_TEMP:-/tmp}/sealed-artifacts}"
+          passphrase="${CI_LOG_PASSPHRASE:-}"
+
+          die() {
+            printf 'ci-sealed: %s\n' "$1" >&2
+            exit 97
+          }
+
+          usage() {
+            cat <<'EOF'
+          Usage:
+            ci-sealed <script>      Run a workflow step script with its output sealed.
+            ci-sealed --seal-pending
+            ci-sealed --seal-artifact
+            ci-sealed --unseal-artifact
+
+          Runs each step with bash -e -o pipefail, writes everything it prints to a log
+          file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
+          as the step ends, and prints only the step name, exit code and duration. A
+          failed step that sets CI_SEALED_DIAGNOSTICS also prints allowlisted diagnostic
+          lines (`test target failed: <name> (exit N)` and `test <name> ... FAILED`)
+          from that file; everything else stays sealed.
+          --seal-pending encrypts plain logs a killed step left behind.
+          --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
+          allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
+          --unseal-artifact decrypts every .gpg tarball under CI_SEALED_FROM and unpacks it
+          into the workspace, restoring the paths --seal-artifact packed.
+          EOF
+          }
+
+          encrypt() {
+            gpg --batch --yes --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 \
+              --symmetric --cipher-algo AES256 --output "$2" "$1" 3<<<"$passphrase"
+          }
+
+          seal_pending() {
+            local file
+            for file in "$log_dir"/*.log "$log_dir"/*.summary.md; do
+              [ -f "$file" ] || continue
+              encrypt "$file" "$file.gpg" || die "could not seal a log file."
+              rm -f "$file"
+            done
+          }
+
+          next_log() {
+            local label="$1" count_file="$log_dir/.count" count slug
+            count="$(cat "$count_file" 2>/dev/null || printf '0')"
+            count=$((count + 1))
+            printf '%s' "$count" >"$count_file"
+            slug="$(printf '%s' "$label" | tr -cs 'A-Za-z0-9._-' '-' | cut -c1-60)"
+            printf '%s/%03d-%s.log\n' "$log_dir" "$count" "${slug%-}"
+          }
+
+          clear_diagnostics() {
+            local file="${CI_SEALED_DIAGNOSTICS:-}"
+            if [ -n "$file" ] && [ -f "$file" ]; then
+              rm -f -- "$file"
+            fi
+          }
+
+          print_diagnostics() {
+            local file="${CI_SEALED_DIAGNOSTICS:-}" line total=0
+            local -a valid=()
+            if [ -z "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ]; then
+              return 0
+            fi
+            while IFS= read -r line || [ -n "$line" ]; do
+              total=$((total + 1))
+              [ "$total" -le 1000 ] || break
+              [ "${#line}" -le 200 ] || continue
+              if [[ "$line" =~ ^test\ target\ failed:\ [A-Za-z0-9_.:-]{1,120}\ \(exit\ [0-9]{1,3}\)$ ]] ||
+                [[ "$line" =~ ^test\ [A-Za-z0-9_.:-]{1,160}(\ - should\ panic)?\ \.\.\.\ FAILED$ ]]; then
+                valid+=("$line")
+              fi
+              [ "${#valid[@]}" -lt 100 ] || break
+            done <"$file"
+            if [ "${#valid[@]}" -gt 0 ]; then
+              printf 'ci-sealed diagnostics:\n'
+              printf '%s\n' "${valid[@]}"
+            fi
+            return 0
+          }
+
+          run_step() {
+            local script="$1" label log status start
+            label="${CI_SEALED_STEP:-${GITHUB_ACTION:-step}}"
+            log="$(next_log "$label")"
+            clear_diagnostics
+            start=$SECONDS
+            env -u CI_LOG_PASSPHRASE GITHUB_STEP_SUMMARY="${log%.log}.summary.md" \
+              bash --noprofile --norc -e -o pipefail "$script" </dev/null >"$log" 2>&1
+            status=$?
+            seal_pending
+            printf '%s: exit %d after %ds (output sealed)\n' "$label" "$status" "$((SECONDS - start))"
+            if [ "$status" -ne 0 ]; then
+              print_diagnostics
+            fi
+            clear_diagnostics
+            return "$status"
+          }
+
+          seal_artifact() {
+            local name="${CI_SEALED_ARTIFACT:-}" line match log status
+            local -a paths=()
+            [ -n "$name" ] || die "CI_SEALED_ARTIFACT is empty."
+            while IFS= read -r line; do
+              line="${line#"${line%%[![:space:]]*}"}"
+              line="${line%"${line##*[![:space:]]}"}"
+              [ -n "$line" ] || continue
+              case "$line" in
+                "~/"*) line="$HOME/${line#"~/"}" ;;
+              esac
+              while IFS= read -r match; do
+                [ -e "$match" ] && paths+=("$match")
+              done < <(compgen -G "$line" || true)
+            done <<<"${CI_SEALED_PATHS:-}"
+            if [ "${#paths[@]}" -eq 0 ]; then
+              printf '%s: nothing to seal\n' "$name"
+              return 0
+            fi
+            log="$(next_log "seal-$name")"
+            tar -czf - -- "${paths[@]}" 2>>"$log" | encrypt - "$artifact_dir/$name"
+            status=$?
+            seal_pending
+            [ "$status" -eq 0 ] || die "could not seal artifact $name."
+            printf '%s: sealed\n' "$name"
+          }
+
+          unseal_artifact() {
+            local from="${CI_SEALED_FROM:-}" file log status count=0
+            [ -n "$from" ] || die "CI_SEALED_FROM is empty."
+            log="$(next_log "unseal-$(basename "$from")")"
+            while IFS= read -r -d '' file; do
+              gpg --batch --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<<"$passphrase" 2>>"$log" |
+                tar -xzf - --no-same-owner -C "${GITHUB_WORKSPACE:-$PWD}" 2>>"$log"
+              status=$?
+              [ "$status" -eq 0 ] || break
+              count=$((count + 1))
+            done < <(find "$from" -type f -name '*.gpg' -print0 | sort -z)
+            seal_pending
+            [ "${status:-0}" -eq 0 ] || die "could not unseal an artifact from $(basename "$from")."
+            [ "$count" -gt 0 ] || die "no sealed artifact under $(basename "$from")."
+            printf '%s: unsealed %d artifact(s)\n' "$(basename "$from")" "$count"
+          }
+
+          case "${1:-}" in
+            -h | --help)
+              usage
+              exit 0
+              ;;
+            "")
+              usage >&2
+              exit 2
+              ;;
+          esac
+
+          [ -n "$passphrase" ] || die "CI_LOG_PASSPHRASE is empty; refusing to produce output that cannot be sealed."
+          command -v gpg >/dev/null 2>&1 || die "gpg is not installed."
+          mkdir -p "$log_dir" "$artifact_dir"
+
+          case "$1" in
+            --seal-pending) seal_pending ;;
+            --seal-artifact) seal_artifact ;;
+            --unseal-artifact) unseal_artifact ;;
+            -*) die "unknown option $1" ;;
+            *) run_step "$1" ;;
+          esac
+          CI_SEALED_SHELL
+          sudo chmod 755 /usr/local/bin/ci-sealed
+      - name: Check out the source
+        env:
+          CI_SEALED_STEP: Check out the source
+          SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          SOURCE_SHA: ${{ inputs.sha }}
+          SOURCE_FETCH_DEPTH: "1"
+          SOURCE_FETCH_TAGS: "false"
+        run: |
+          if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
+            echo "the sha input must be a full 40-character commit sha"
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/source-deploy-key"
+          known_hosts="$RUNNER_TEMP/source-known-hosts"
+          trap 'rm -f "$key"' EXIT
+          printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
+          printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts"
+          git init --quiet "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git remote add origin git@github.com:tickernelz/wardmote.git
+          if [ "$SOURCE_FETCH_DEPTH" = 0 ]; then
+            git fetch --quiet --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+          else
+            tags=--no-tags
+            [ "$SOURCE_FETCH_TAGS" = true ] && tags=--tags
+            git fetch --quiet "$tags" --depth="$SOURCE_FETCH_DEPTH" origin "$SOURCE_SHA"
+          fi
+          git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
+          git checkout --quiet --detach "$SOURCE_SHA"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+        env:
+          CI_LOG_PASSPHRASE: ""
+      - name: Download the workspace test report
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: cargo-test-report-workspace
+          path: ${{ runner.temp }}/sealed-downloads/cargo-test-report-workspace
+        env:
+          CI_LOG_PASSPHRASE: ""
+      - name: Download the workspace test report (unseal)
+        continue-on-error: true
+        shell: bash
+        env:
+          CI_SEALED_FROM: ${{ runner.temp }}/sealed-downloads/cargo-test-report-workspace
+        run: ci-sealed --unseal-artifact
+      - name: Download the runner test report
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: cargo-test-report-runner
+          path: ${{ runner.temp }}/sealed-downloads/cargo-test-report-runner
+        env:
+          CI_LOG_PASSPHRASE: ""
+      - name: Download the runner test report (unseal)
+        continue-on-error: true
+        shell: bash
+        env:
+          CI_SEALED_FROM: ${{ runner.temp }}/sealed-downloads/cargo-test-report-runner
+        run: ci-sealed --unseal-artifact
+      - name: Merge the cargo test reports
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          handoff = Path(".ci-handoff")
+          targets = []
+          for name in ("cargo-workspace", "cargo-runner"):
+              report = handoff / name / "cargo-test.json"
+              if report.is_file():
+                  targets.extend(json.loads(report.read_text())["targets"])
+          (handoff / "cargo-test.json").write_text(json.dumps({"targets": targets}))
+          print(f"merged {len(targets)} test targets")
+          PY
+        env:
+          CI_SEALED_STEP: Merge the cargo test reports
+      - name: Publish the test reports
+        if: ${{ !cancelled() }}
+        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --cargo "cargo-test=.ci-handoff/cargo-test.json"
+        env:
+          CI_SEALED_STEP: Publish the test reports
+      - name: Upload the test reports (seal)
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CI_SEALED_ARTIFACT: rust-test-report-test-reports.tar.gz.gpg
+          CI_SEALED_PATHS: ${{ runner.temp }}/test-reports/
+        run: ci-sealed --seal-artifact
+      - name: Upload the test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-rust-tests
+          path: ${{ runner.temp }}/sealed-artifacts/rust-test-report-test-reports.tar.gz.gpg
+          if-no-files-found: error
+          retention-days: 14
+        env:
+          CI_LOG_PASSPHRASE: ""
       - name: Seal leftover step logs
         if: always()
         shell: bash
