@@ -252,7 +252,7 @@ jobs:
           CI_SEALED_STEP: Locate pnpm store
       - name: Restore node_modules
         id: modules
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             node_modules
@@ -266,7 +266,7 @@ jobs:
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -290,7 +290,7 @@ jobs:
           CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
         if: ${{ 'true' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             node_modules
@@ -308,7 +308,7 @@ jobs:
           CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
         if: ${{ 'true' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -554,7 +554,7 @@ jobs:
           CI_SEALED_STEP: Locate pnpm store
       - name: Restore node_modules
         id: modules
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             node_modules
@@ -568,7 +568,7 @@ jobs:
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -592,7 +592,7 @@ jobs:
           CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             node_modules
@@ -610,7 +610,7 @@ jobs:
           CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -618,7 +618,7 @@ jobs:
           CI_LOG_PASSPHRASE: ""
       - name: Restore the board UI cache
         id: ui-dist-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ui/dist
           key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-${{ inputs.sha }}
@@ -639,7 +639,7 @@ jobs:
           CI_SEALED_STEP: Validate the board UI distribution
       - name: Save the board UI cache
         if: ${{ success() && steps.ui-dist-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ui/dist
           key: ${{ steps.ui-dist-cache.outputs.cache-primary-key }}
@@ -889,7 +889,7 @@ jobs:
           CI_SEALED_STEP: Locate pnpm store
       - name: Restore node_modules
         id: modules
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             node_modules
@@ -903,7 +903,7 @@ jobs:
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -927,7 +927,7 @@ jobs:
           CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             node_modules
@@ -945,7 +945,7 @@ jobs:
           CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -1217,7 +1217,7 @@ jobs:
           CI_SEALED_STEP: Locate pnpm store
       - name: Restore node_modules
         id: modules
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             node_modules
@@ -1231,7 +1231,7 @@ jobs:
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -1255,7 +1255,7 @@ jobs:
           CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             node_modules
@@ -1273,7 +1273,7 @@ jobs:
           CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -1581,7 +1581,7 @@ jobs:
           CI_SEALED_STEP: Locate pnpm store
       - name: Restore node_modules
         id: modules
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             node_modules
@@ -1595,7 +1595,7 @@ jobs:
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -1619,7 +1619,7 @@ jobs:
           CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             node_modules
@@ -1637,7 +1637,7 @@ jobs:
           CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -1678,7 +1678,7 @@ jobs:
       - name: Restore Playwright browsers and system packages
         id: playwright-cache
         if: steps.image.outputs.ready != 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cache/ms-playwright
@@ -1703,7 +1703,7 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/playwright-apt"
       - name: Save Playwright browsers and system packages
         if: steps.image.outputs.ready != 'true' && steps.playwright-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cache/ms-playwright
@@ -1988,7 +1988,7 @@ jobs:
           CI_SEALED_STEP: Locate pnpm store
       - name: Restore node_modules
         id: modules
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             node_modules
@@ -2002,7 +2002,7 @@ jobs:
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -2026,7 +2026,7 @@ jobs:
           CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             node_modules
@@ -2044,7 +2044,7 @@ jobs:
           CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -2052,7 +2052,7 @@ jobs:
           CI_LOG_PASSPHRASE: ""
       - name: Restore the board UI distribution
         id: ui-dist-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ui/dist
           key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-${{ inputs.sha }}
@@ -2072,7 +2072,7 @@ jobs:
           find ui/dist -exec touch -h -t 200001010000 {} +
       - name: Restore the Cargo cache
         id: cargo-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -2642,7 +2642,7 @@ jobs:
           CI_SEALED_STEP: Set up the pinned Rust toolchain
       - name: Restore the board UI distribution
         id: ui-dist-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ui/dist
           key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-${{ inputs.sha }}
@@ -2662,7 +2662,7 @@ jobs:
           find ui/dist -exec touch -h -t 200001010000 {} +
       - name: Restore the Cargo cache
         id: cargo-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -2705,7 +2705,7 @@ jobs:
           CI_SEALED_STEP: Record cached source revision
       - name: Save the Cargo cache
         if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -2946,7 +2946,7 @@ jobs:
           CI_SEALED_STEP: Set up the pinned Rust toolchain
       - name: Restore the board UI distribution
         id: ui-dist-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ui/dist
           key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-${{ inputs.sha }}
@@ -2966,7 +2966,7 @@ jobs:
           find ui/dist -exec touch -h -t 200001010000 {} +
       - name: Restore the Cargo cache
         id: cargo-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -3000,7 +3000,7 @@ jobs:
           CI_SEALED_STEP: Record cached source revision
       - name: Save the Cargo cache
         if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -3255,7 +3255,7 @@ jobs:
           CI_SEALED_STEP: Locate pnpm store
       - name: Restore node_modules
         id: modules
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             node_modules
@@ -3269,7 +3269,7 @@ jobs:
       - name: Restore pnpm store
         id: pnpm-store
         if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -3293,7 +3293,7 @@ jobs:
           CI_SEALED_STEP: Run the root postinstall over the restored node_modules
       - name: Save node_modules
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             node_modules
@@ -3311,7 +3311,7 @@ jobs:
           CI_SEALED_STEP: Prune the pnpm store to this lockfile
       - name: Save pnpm store
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -3334,7 +3334,7 @@ jobs:
           CI_SEALED_STEP: Set up the pinned Rust toolchain
       - name: Restore the board UI distribution
         id: ui-dist-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ui/dist
           key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-${{ inputs.sha }}
@@ -3354,7 +3354,7 @@ jobs:
           find ui/dist -exec touch -h -t 200001010000 {} +
       - name: Restore the Cargo cache
         id: cargo-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -3489,7 +3489,7 @@ jobs:
           CI_SEALED_STEP: Record cached source revision
       - name: Save the Cargo cache
         if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -3730,7 +3730,7 @@ jobs:
           CI_SEALED_STEP: Set up the pinned Rust toolchain
       - name: Restore the board UI distribution
         id: ui-dist-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ui/dist
           key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-${{ inputs.sha }}
@@ -3750,7 +3750,7 @@ jobs:
           find ui/dist -exec touch -h -t 200001010000 {} +
       - name: Restore the Cargo cache
         id: cargo-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -4118,7 +4118,7 @@ jobs:
           CI_SEALED_STEP: Install PostgreSQL server binaries
       - name: Restore the Cargo cache
         id: cargo-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -4152,7 +4152,7 @@ jobs:
           git worktree add --detach "$PREDECESSOR_CHECKOUT" "$PREDECESSOR_SHA"
       - name: Restore the predecessor build cache
         id: predecessor-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             ${{ runner.temp }}/predecessor/node_modules
@@ -4262,7 +4262,7 @@ jobs:
           CI_SEALED_STEP: Record cached source revision
       - name: Save the Cargo cache
         if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -4274,7 +4274,7 @@ jobs:
           CI_LOG_PASSPHRASE: ""
       - name: Save the predecessor build cache
         if: ${{ success() && steps.predecessor-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             ${{ runner.temp }}/predecessor/node_modules
