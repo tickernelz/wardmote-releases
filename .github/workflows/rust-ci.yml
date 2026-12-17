@@ -977,12 +977,19 @@ jobs:
         run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --vitest "ui-vitest-${{ matrix.shard_index }}=$RUNNER_TEMP/ci-reports/vitest.json"
         env:
           CI_SEALED_STEP: Publish the test reports
+      - name: Upload the test reports (seal)
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CI_SEALED_ARTIFACT: ui-tests-test-reports.tar.gz.gpg
+          CI_SEALED_PATHS: ${{ runner.temp }}/test-reports/
+        run: ci-sealed --seal-artifact
       - name: Upload the test reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-ui-tests-${{ matrix.shard_index }}
-          path: ${{ runner.temp }}/test-reports/
+          path: ${{ runner.temp }}/sealed-artifacts/ui-tests-test-reports.tar.gz.gpg
           if-no-files-found: error
           retention-days: 14
         env:
@@ -1341,12 +1348,19 @@ jobs:
         run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --playwright "e2e-${{ matrix.shard_index }}=$RUNNER_TEMP/ci-reports/playwright.json"
         env:
           CI_SEALED_STEP: Publish the test reports
+      - name: Upload the test reports (seal)
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CI_SEALED_ARTIFACT: e2e-test-reports.tar.gz.gpg
+          CI_SEALED_PATHS: ${{ runner.temp }}/test-reports/
+        run: ci-sealed --seal-artifact
       - name: Upload the test reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-e2e-${{ matrix.shard_index }}
-          path: ${{ runner.temp }}/test-reports/
+          path: ${{ runner.temp }}/sealed-artifacts/e2e-test-reports.tar.gz.gpg
           if-no-files-found: error
           retention-days: 14
         env:
@@ -1770,12 +1784,19 @@ jobs:
         run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --playwright "mobile-shell=.ci-reports/mobile-shell.json" --playwright "contrast-gate=.ci-reports/contrast-gate.json"
         env:
           CI_SEALED_STEP: Publish the test reports
+      - name: Upload the test reports (seal)
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CI_SEALED_ARTIFACT: browser-gates-test-reports.tar.gz.gpg
+          CI_SEALED_PATHS: ${{ runner.temp }}/test-reports/
+        run: ci-sealed --seal-artifact
       - name: Upload the test reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-browser-gates
-          path: ${{ runner.temp }}/test-reports/
+          path: ${{ runner.temp }}/sealed-artifacts/browser-gates-test-reports.tar.gz.gpg
           if-no-files-found: error
           retention-days: 14
         env:
@@ -3640,12 +3661,19 @@ jobs:
         run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --cargo "cargo-test=$RUNNER_TEMP/ci-reports/cargo-test.json"
         env:
           CI_SEALED_STEP: Publish the test reports
+      - name: Upload the test reports (seal)
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CI_SEALED_ARTIFACT: test-test-reports.tar.gz.gpg
+          CI_SEALED_PATHS: ${{ runner.temp }}/test-reports/
+        run: ci-sealed --seal-artifact
       - name: Upload the test reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-rust-tests
-          path: ${{ runner.temp }}/test-reports/
+          path: ${{ runner.temp }}/sealed-artifacts/test-test-reports.tar.gz.gpg
           if-no-files-found: error
           retention-days: 14
         env:
@@ -4033,12 +4061,19 @@ jobs:
         run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --exchanges "$RUNNER_TEMP/ci-reports/http-exchanges"
         env:
           CI_SEALED_STEP: Publish the HTTP exchange reports
+      - name: Upload the HTTP exchange reports (seal)
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CI_SEALED_ARTIFACT: verifier-test-reports.tar.gz.gpg
+          CI_SEALED_PATHS: ${{ runner.temp }}/test-reports/
+        run: ci-sealed --seal-artifact
       - name: Upload the HTTP exchange reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-verifier
-          path: ${{ runner.temp }}/test-reports/
+          path: ${{ runner.temp }}/sealed-artifacts/verifier-test-reports.tar.gz.gpg
           if-no-files-found: ignore
           retention-days: 14
         env:
