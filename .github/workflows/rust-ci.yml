@@ -2637,27 +2637,25 @@ jobs:
           fi
           test -s ui/dist/share.html
           find ui/dist -exec touch -h -t 200001010000 {} +
-      - name: Restore the Rust server binaries
-        id: server-bins
-        uses: actions/cache/restore@v6
+      - name: Download the Rust server binaries
+        uses: actions/download-artifact@v7
         with:
-          path: |
-            target/debug/wardmote
-            target/debug/wm-verify
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-server-bins-${{ inputs.sha }}
+          name: server-bins
+          path: ${{ runner.temp }}/sealed-downloads/server-bins
         env:
           CI_LOG_PASSPHRASE: ""
+      - name: Download the Rust server binaries (unseal)
+        shell: bash
+        env:
+          CI_SEALED_FROM: ${{ runner.temp }}/sealed-downloads/server-bins
+        run: ci-sealed --unseal-artifact
       - name: Verify the Rust server binary
         env:
           SOURCE_SHA: ${{ inputs.sha }}
           CI_SEALED_STEP: Verify the Rust server binary
         run: |
-          if [ "${{ steps.server-bins.outputs.cache-hit }}" != "true" ]; then
-            echo "the Rust server binaries for $SOURCE_SHA were not found" >&2
-            exit 1
-          fi
           if [ ! -x target/debug/wardmote ] || [ ! -x target/debug/wm-verify ]; then
-            echo "the Rust server binaries from the build job are missing" >&2
+            echo "the Rust server binaries for $SOURCE_SHA were not downloaded or are not executable" >&2
             exit 1
           fi
       - name: Check the main delta ledger and report TypeScript retirement readiness
@@ -3644,23 +3642,24 @@ jobs:
         run: cargo build --workspace --bins --locked --offline --no-default-features
         env:
           CI_SEALED_STEP: Build the workspace binaries
-      - name: Save the Rust server binaries for this run
-        if: ${{ success() && (inputs.ref == 'main' || inputs.ref == 'rust') }}
-        uses: actions/cache/save@v6
-        with:
-          path: |
+      - name: Upload the Rust server binaries (seal)
+        shell: bash
+        env:
+          CI_SEALED_ARTIFACT: build-1.tar.gz.gpg
+          CI_SEALED_PATHS: |
             target/debug/wardmote
             target/debug/wm-verify
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-server-bins-${{ inputs.sha }}
+        run: ci-sealed --seal-artifact
+      - name: Upload the Rust server binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: server-bins
+          path: ${{ runner.temp }}/sealed-artifacts/build-1.tar.gz.gpg
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
         env:
           CI_LOG_PASSPHRASE: ""
-      - name: Prune Rust server binaries unused for two hours
-        if: ${{ success() && (inputs.ref == 'main' || inputs.ref == 'rust') }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CACHE_PREFIX: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-server-bins-
-          CI_SEALED_STEP: Prune Rust server binaries unused for two hours
-        run: bash .github/scripts/rust-ci-prune-caches.sh age 2
       - name: Record cached source revision
         if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
         run: |
