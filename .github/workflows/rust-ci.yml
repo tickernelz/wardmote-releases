@@ -229,7 +229,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
         env:
           CI_LOG_PASSPHRASE: ""
@@ -241,7 +241,7 @@ jobs:
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
           CI_LOG_PASSPHRASE: ""
         with:
-          version: 9.15.4
+          version: 11.29.1
           run_install: false
       - name: Locate pnpm store
         id: store
@@ -260,7 +260,7 @@ jobs:
             packages/*/node_modules
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
-          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
+          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Restore pnpm store
@@ -531,7 +531,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
         env:
           CI_LOG_PASSPHRASE: ""
@@ -543,7 +543,7 @@ jobs:
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
           CI_LOG_PASSPHRASE: ""
         with:
-          version: 9.15.4
+          version: 11.29.1
           run_install: false
       - name: Locate pnpm store
         id: store
@@ -562,7 +562,7 @@ jobs:
             packages/*/node_modules
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
-          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
+          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Restore pnpm store
@@ -866,7 +866,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
         env:
           CI_LOG_PASSPHRASE: ""
@@ -878,7 +878,7 @@ jobs:
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
           CI_LOG_PASSPHRASE: ""
         with:
-          version: 9.15.4
+          version: 11.29.1
           run_install: false
       - name: Locate pnpm store
         id: store
@@ -897,7 +897,7 @@ jobs:
             packages/*/node_modules
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
-          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
+          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Restore pnpm store
@@ -1194,7 +1194,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
         env:
           CI_LOG_PASSPHRASE: ""
@@ -1206,7 +1206,7 @@ jobs:
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
           CI_LOG_PASSPHRASE: ""
         with:
-          version: 9.15.4
+          version: 11.29.1
           run_install: false
       - name: Locate pnpm store
         id: store
@@ -1225,7 +1225,7 @@ jobs:
             packages/*/node_modules
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
-          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
+          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Restore pnpm store
@@ -1558,7 +1558,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
         env:
           CI_LOG_PASSPHRASE: ""
@@ -1570,7 +1570,7 @@ jobs:
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
           CI_LOG_PASSPHRASE: ""
         with:
-          version: 9.15.4
+          version: 11.29.1
           run_install: false
       - name: Locate pnpm store
         id: store
@@ -1589,7 +1589,7 @@ jobs:
             packages/*/node_modules
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
-          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
+          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Restore pnpm store
@@ -1965,7 +1965,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
         env:
           CI_LOG_PASSPHRASE: ""
@@ -1977,7 +1977,7 @@ jobs:
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
           CI_LOG_PASSPHRASE: ""
         with:
-          version: 9.15.4
+          version: 11.29.1
           run_install: false
       - name: Locate pnpm store
         id: store
@@ -1996,7 +1996,7 @@ jobs:
             packages/*/node_modules
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
-          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
+          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Restore pnpm store
@@ -3232,7 +3232,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
         env:
           CI_LOG_PASSPHRASE: ""
@@ -3244,7 +3244,7 @@ jobs:
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
           CI_LOG_PASSPHRASE: ""
         with:
-          version: 9.15.4
+          version: 11.29.1
           run_install: false
       - name: Locate pnpm store
         id: store
@@ -3263,7 +3263,7 @@ jobs:
             packages/*/node_modules
             packages/*/*/node_modules
             packages/plugins/*/*/node_modules
-          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
+          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Restore pnpm store
@@ -4081,9 +4081,16 @@ jobs:
           cargo --version
         env:
           CI_SEALED_STEP: Set up the pinned Rust toolchain
+      - name: Read the predecessor Node and pnpm pins
+        run: |
+          mkdir -p "$RUNNER_TEMP/predecessor-toolchain"
+          git show "$PREDECESSOR_SHA:.nvmrc" > "$RUNNER_TEMP/predecessor-toolchain/.nvmrc"
+          git show "$PREDECESSOR_SHA:package.json" > "$RUNNER_TEMP/predecessor-toolchain/package.json"
+        env:
+          CI_SEALED_STEP: Read the predecessor Node and pnpm pins
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version-file: ${{ runner.temp }}/predecessor-toolchain/.nvmrc
           package-manager-cache: false
         env:
           CI_LOG_PASSPHRASE: ""
@@ -4094,7 +4101,7 @@ jobs:
           NPM_CONFIG_UPDATE_NOTIFIER: "false"
           CI_LOG_PASSPHRASE: ""
         with:
-          version: 9.15.4
+          package_json_file: ${{ runner.temp }}/predecessor-toolchain/package.json
           run_install: false
       - name: Install Bubblewrap
         run: |
