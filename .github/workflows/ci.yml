@@ -1038,8 +1038,10 @@ jobs:
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Run grouped test suites
+        id: grouped-tests
         env:
           WARDMOTE_SERVER_TEST_WORKERS: "3"
+          WARDMOTE_TEST_FAILURE_DIR: ${{ runner.temp }}/test-failures
           GROUP_RUNS: ${{ matrix.runs }}
           CI_SEALED_STEP: Run grouped test suites
         run: |
@@ -1059,6 +1061,13 @@ jobs:
             echo "::error title=Grouped test suites::failed:$failed"
             exit 1
           fi
+      - name: Summarize failed tests
+        if: ${{ always() }}
+        run: node .github/scripts/ci-test-failure-summary.mjs "$RUNNER_TEMP/test-failures"
+        shell: bash
+        env:
+          TEST_STEP_OUTCOME: ${{ steps.grouped-tests.outcome }}
+          CI_LOG_PASSPHRASE: ""
       - name: Seal leftover step logs
         if: always()
         shell: bash
@@ -1322,10 +1331,19 @@ jobs:
         env:
           CI_LOG_PASSPHRASE: ""
       - name: Run serialized server test shard
+        id: serialized-tests
         env:
           WARDMOTE_SERVER_TEST_WORKERS: "3"
+          WARDMOTE_TEST_FAILURE_DIR: ${{ runner.temp }}/test-failures
           CI_SEALED_STEP: Run serialized server test shard
         run: pnpm test:run:serialized -- --shard-index ${{ matrix.shard_index }} --shard-count 2
+      - name: Summarize failed tests
+        if: ${{ always() }}
+        run: node .github/scripts/ci-test-failure-summary.mjs "$RUNNER_TEMP/test-failures"
+        shell: bash
+        env:
+          TEST_STEP_OUTCOME: ${{ steps.serialized-tests.outcome }}
+          CI_LOG_PASSPHRASE: ""
       - name: Seal leftover step logs
         if: always()
         shell: bash
