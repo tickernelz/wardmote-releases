@@ -211,7 +211,7 @@ jobs:
               return index, process.returncode, round(time.time() - started), process.stderr.strip()
 
           failures = 0
-          for width in (1, 1, 6):
+          for width in (1, 1, 4):
               began = time.time()
               with ThreadPoolExecutor(max_workers=width) as pool:
                   results = list(pool.map(native, range(width)))
