@@ -18,7 +18,7 @@ on:
         type: string
         default: 49afdc82bcc8e24d413fac005e959d5ff86e2619
       kinds:
-        description: JSON array of measurements to run, each on its own runner (startup, recovery, idle, api, probes, parity)
+        description: JSON array of measurements to run, each on its own runner (startup, recovery, idle, backlog, api, probes, parity)
         required: false
         type: string
         default: '["startup","recovery","idle","api"]'
@@ -456,13 +456,17 @@ jobs:
             --inventory "$EVIDENCE/inventory.json" --obligations "$EVIDENCE/obligations.json" \
             --operations "$EVIDENCE/operations.json" --registrations "$EVIDENCE/registrations.json" \
             "${runner[@]}" --probe-report "$WORK/probes/probes.json" --rust-report "$reports/cargo-test.json" \
-            --renames crates/wm-verify/frozen/parity-map.json --out "$WORK/witnesses.jsonl" --evidence "$EVIDENCE" \
+            --renames crates/wm-verify/frozen/parity-map.json --rust-witnesses crates/wm-verify/rust-witnesses \
+            --rust-witness-report "$WORK/rust-witness-status.json" --out "$WORK/witnesses.jsonl" --evidence "$EVIDENCE" \
             > "$WORK/parity-witnesses.json" || status=$?
           echo "parity-witnesses exit status $status"
           jq -c 'to_entries | map({(.key): (if (.value | type) == "array" then (.value | length) elif (.value | type) == "object" then (.value | keys | length) else .value end)}) | add' "$WORK/parity-witnesses.json" || true
           test -s "$EVIDENCE/parity.json"
           jq -c '{passed, qualification_eligible, coverage}' "$EVIDENCE/parity.json" | cut -c1-2500
           jq -r '.reasons[:8][]?' "$EVIDENCE/parity.json" | cut -c1-300
+          test -s "$WORK/rust-witness-status.json"
+          jq -c '{files_checked, files_passed, files_failed, rejected_not_frozen_files, invalid_witness_files: (.invalid_witness_files | keys)}' "$WORK/rust-witness-status.json" | cut -c1-2500
+          jq -r '.failed[:40][] | "\(.file): \(.witnessed_cases) of \(.required_cases) cases witnessed, \(.missing_cases) missing, first: \(.missing[0].name // "-") (\(.missing[0].reason // .problems[0] // "-"))"' "$WORK/rust-witness-status.json" | cut -c1-300
       - name: Measure idle memory and CPU in paired trials
         if: ${{ matrix.kind == 'idle' }}
         run: |
@@ -474,6 +478,18 @@ jobs:
             --work "$WORK/idle" --evidence "$EVIDENCE" --size reference \
             > "$WORK/idle.json" || status=$?
           jq -r '.measurements[] | "\(.metric) passed=\(.statistics.passed) baseline_median=\(.statistics.baseline.median) candidate_median=\(.statistics.candidate.median) ratio_median=\(.statistics.ratios.median) bound_95=\(.statistics.bound_95)"' "$WORK/idle.json" || true
+          exit "$status"
+      - name: Measure backlog peak memory and active CPU in paired trials
+        if: ${{ matrix.kind == 'backlog' }}
+        run: |
+          status=0
+          perf-bin/wm-verify measure-run --metric core-peak-memory --metric core-active-cpu --profile backlog-burst --direct \
+            --baseline "$BASELINE_SHA" --baseline-tree "$BASELINE_TREE" \
+            --candidate "$CANDIDATE_SHA" --candidate-tree "$CANDIDATE_TREE" \
+            --baseline-checkout "$BASELINE_CHECKOUT" --binary "$NATIVE_BINARY" \
+            --work "$WORK/backlog" --evidence "$EVIDENCE" --size reference \
+            > "$WORK/backlog.json" || status=$?
+          jq -r '.measurements[] | "\(.metric) passed=\(.statistics.passed) baseline_median=\(.statistics.baseline.median) candidate_median=\(.statistics.candidate.median) ratio_median=\(.statistics.ratios.median) bound_95=\(.statistics.bound_95)"' "$WORK/backlog.json" || true
           exit "$status"
       - name: Sweep the offered api rate on both sides
         if: ${{ matrix.kind == 'api' }}
