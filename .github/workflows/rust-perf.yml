@@ -18,7 +18,7 @@ on:
         type: string
         default: 49afdc82bcc8e24d413fac005e959d5ff86e2619
       kinds:
-        description: JSON array of measurements to run, each on its own runner (startup, recovery, idle, backlog, api, probes, parity)
+        description: JSON array of measurements to run, each on its own runner (startup, recovery, idle, backlog, api, probes, parity, census)
         required: false
         type: string
         default: '["startup","recovery","idle","api"]'
@@ -441,13 +441,49 @@ jobs:
           perf-bin/wm-verify http-probes --baseline "$BASELINE_SHA" --baseline-checkout "$BASELINE_CHECKOUT" \
             --candidate "$CANDIDATE_SHA" --candidate-tree "$CANDIDATE_TREE" --binary "$NATIVE_BINARY" \
             --operations "$WORK/operations.json" --out "$WORK/probes" | tee "$WORK/probes-summary.json"
+      - name: Build the baseline Storybook index
+        if: ${{ matrix.kind == 'census' }}
+        run: |
+          cd "$BASELINE_CHECKOUT"
+          pnpm --filter @tickernelz/wardmote-ui run build-storybook
+          test -s ui/storybook-static/index.json
+          sha256sum ui/storybook-static/index.json
+      - name: Extend the frozen registrations with the standalone suites
+        if: ${{ matrix.kind == 'census' }}
+        run: |
+          set -euo pipefail
+          frozen=crates/wm-verify/frozen
+          test "$(xz -dc "$frozen/registrations.json.xz" | sha256sum | cut -d' ' -f1)" = "$(cat "$frozen/registrations.sha256")"
+          mkdir -p "$WORK/census"
+          xz -dc "$frozen/registrations.json.xz" > "$WORK/census/frozen.json"
+          perf-bin/wm-verify obligations --source "$BASELINE_SHA" > "$WORK/census/obligations.json"
+          files() {
+            jq -r --arg runner "$1" '.test_files | to_entries[] | select((.value.scope.owner == "standalone" or .value.scope.owner == "lifecycle-baseline") and .value.scope.runner == $runner) | .key' "$WORK/census/obligations.json"
+          }
+          mapfile -t vitest < <(files vitest)
+          mapfile -t playwright < <(files playwright)
+          echo "vitest files=${#vitest[@]} playwright files=${#playwright[@]}"
+          test "${#vitest[@]}" -gt 0
+          test "${#playwright[@]}" -gt 0
+          perf-bin/wm-verify discover --source "$BASELINE_SHA" --checkout "$BASELINE_CHECKOUT" vitest "${vitest[@]}" > "$WORK/census/vitest.json"
+          perf-bin/wm-verify discover --source "$BASELINE_SHA" --checkout "$BASELINE_CHECKOUT" playwright "${playwright[@]}" > "$WORK/census/playwright.json"
+          perf-bin/wm-verify node-cases --source "$BASELINE_SHA" --checkout "$BASELINE_CHECKOUT" > "$WORK/census/node.json"
+          perf-bin/wm-verify census --source "$BASELINE_SHA" --checkout "$BASELINE_CHECKOUT" \
+            --frozen "$WORK/census/frozen.json" --node "$WORK/census/node.json" \
+            "$WORK/census/vitest.json" "$WORK/census/playwright.json" > "$WORK/registrations-census.json"
+          xz -9e -c "$WORK/registrations-census.json" > "$WORK/registrations.json.xz"
+          xz -dc "$WORK/registrations.json.xz" | sha256sum | cut -d' ' -f1 > "$WORK/registrations.sha256"
+          cmp "$WORK/registrations-census.json" <(xz -dc "$WORK/registrations.json.xz")
+          cat "$WORK/registrations.sha256"
+          jq -c '.extension | {files, cases, node: (.node | {entries, case_count, unsupported: (.unsupported | length)})}' "$WORK/registrations-census.json"
+          jq -c '{complete, case_count, case_counts, batch_count}' "$WORK/registrations-census.json"
       - name: Generate the parity witnesses and the parity evidence
         if: ${{ matrix.kind == 'parity' }}
         run: |
           reports="$RUNNER_TEMP/ci-reports"
           ls "$reports"
           runner=()
-          for file in "$reports"/ui-vitest-*.json "$reports"/e2e-*.json "$reports"/mobile-shell.json "$reports"/contrast-gate.json "$reports"/package-vitest.json; do
+          for file in "$reports"/ui-vitest-*.json "$reports"/e2e-*.json "$reports"/mobile-shell.json "$reports"/contrast-gate.json "$reports"/package-vitest.json "$reports"/standalone-*.json; do
             if [ -f "$file" ]; then runner+=(--runner-report "$file"); fi
           done
           status=0
@@ -524,12 +560,15 @@ jobs:
             ${{ runner.temp }}/work/witnesses.jsonl
             ${{ runner.temp }}/work/probes
             ${{ runner.temp }}/work/sweep/load-sweep.json
+            ${{ runner.temp }}/work/census
+            ${{ runner.temp }}/work/registrations.json.xz
+            ${{ runner.temp }}/work/registrations.sha256
           if-no-files-found: ignore
           retention-days: 14
   verdict:
     name: Reconcile the evidence and report the qualification verdict
     needs: measure
-    if: ${{ always() }}
+    if: ${{ always() && inputs.kinds != '["census"]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
