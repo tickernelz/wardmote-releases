@@ -211,13 +211,13 @@ jobs:
               return index, process.returncode, round(time.time() - started), process.stderr.strip()
 
           failures = 0
-          for width in (1, 6, 6, 6):
+          for width in (1, 1, 6, 6):
               began = time.time()
               with ThreadPoolExecutor(max_workers=width) as pool:
                   results = list(pool.map(native, range(width)))
               print("width %d: wall %ds" % (width, round(time.time() - began)), flush=True)
               for index, code, seconds, stderr in results:
-                  print("  run %d exit %d in %ds %s" % (index, code, seconds, stderr.replace("\n", " | ")[:900]), flush=True)
+                  print("  run %d exit %d in %ds %s" % (index, code, seconds, stderr.replace("\n", " | ")[:9000]), flush=True)
                   if code != 0:
                       failures += 1
           print("failures: %d" % failures)
