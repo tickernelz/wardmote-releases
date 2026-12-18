@@ -64,13 +64,14 @@ jobs:
           usage() {
             cat <<'EOF'
           Usage:
-            ci-sealed <script>      Run a workflow step script with its output sealed.
+            ci-sealed <script>      Run a workflow step script, print its output and keep a sealed copy.
             ci-sealed --seal-pending
             ci-sealed --seal-artifact
 
-          Runs each step with bash -e -o pipefail, writes everything it prints to a log
-          file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as soon
-          as the step ends, and prints only the step name, exit code and duration.
+          Runs each step with bash -e -o pipefail and prints everything it writes as it
+          runs, so the public log is complete. It also keeps a copy of that output in a
+          log file that is encrypted with gpg (AES256, passphrase CI_LOG_PASSPHRASE) as
+          soon as the step ends, then prints the step name, exit code and duration.
           --seal-pending encrypts plain logs a killed step left behind.
           --seal-artifact packs the paths in CI_SEALED_PATHS (one per line, globs
           allowed) into the encrypted tarball CI_SEALED_ARTIFACT_DIR/CI_SEALED_ARTIFACT.
@@ -105,11 +106,10 @@ jobs:
             label="${CI_SEALED_STEP:-${GITHUB_ACTION:-step}}"
             log="$(next_log "$label")"
             start=$SECONDS
-            env -u CI_LOG_PASSPHRASE GITHUB_STEP_SUMMARY="${log%.log}.summary.md" \
-              bash --noprofile --norc -e -o pipefail "$script" </dev/null >"$log" 2>&1
-            status=$?
+            env -u CI_LOG_PASSPHRASE bash --noprofile --norc -e -o pipefail "$script" </dev/null 2>&1 | tee "$log"
+            status=${PIPESTATUS[0]}
             seal_pending
-            printf '%s: exit %d after %ds (output sealed)\n' "$label" "$status" "$((SECONDS - start))"
+            printf '%s: exit %d after %ds (sealed copy kept)\n' "$label" "$status" "$((SECONDS - start))"
             return "$status"
           }
 
