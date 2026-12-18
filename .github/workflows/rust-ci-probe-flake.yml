@@ -1,4 +1,4 @@
-# Temporary probe for the native service oracle flake; removed once the run is read.
+# Temporary probe for the service oracle flake; removed once the run is read.
 name: Rust CI probe flake
 run-name: Rust CI probe flake ${{ inputs.ref }} @ ${{ inputs.sha }}
 on:
@@ -192,33 +192,51 @@ jobs:
         run: WARDMOTE_UI_DIST="$PREDECESSOR_CHECKOUT/server/ui-dist" cargo build --workspace --bins --locked --offline --no-default-features
       - name: Prepare the verifier report directory
         run: mkdir -p "$RUNNER_TEMP/verifier-reports"
-      - name: Stress the native service oracle
+      - name: Stress the service oracles before and after the deadline change
         env:
           PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
           NATIVE_BINARY: ${{ github.workspace }}/target/debug/wardmote
           WM_VERIFY_SOURCE: ${{ env.PREDECESSOR_SHA }}
+          BEFORE_SHA: ab3e0cd1d2dd72d9d8950a01f921cd071701fc63
         run: |
           nproc
           free -m | head -2
           python3 - <<'PY'
-          import os, subprocess, sys, time
+          import hashlib, subprocess, time
           from concurrent.futures import ThreadPoolExecutor
 
-          def native(index):
-              started = time.time()
-              command = 'target/debug/wm-verify native-service --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/probe-native-%d.json"' % index
-              process = subprocess.run(["bash", "-c", command], capture_output=True, text=True)
-              return index, process.returncode, round(time.time() - started), process.stderr.strip()
+          COMMON = '--source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY"'
 
-          failures = 0
-          for width in (2, 2, 4, 6):
-              began = time.time()
-              with ThreadPoolExecutor(max_workers=width) as pool:
-                  results = list(pool.map(native, range(width)))
-              print("width %d: wall %ds" % (width, round(time.time() - began)), flush=True)
-              for index, code, seconds, stderr in results:
-                  print("  run %d exit %d in %ds %s" % (index, code, seconds, stderr.replace("\n", " | ")), flush=True)
-                  if code != 0:
-                      failures += 1
-          print("failures: %d" % failures)
+          def run(job):
+              name, index = job
+              started = time.time()
+              command = 'target/debug/wm-verify %s %s > "$RUNNER_TEMP/probe-%s-%d.json"' % (name, COMMON, name, index)
+              process = subprocess.run(["bash", "-c", command], capture_output=True, text=True)
+              return name, index, process.returncode, round(time.time() - started), process.stderr.strip()
+
+          def harness():
+              with open("crates/wm-verify/legacy/native-service.mjs", "rb") as handle:
+                  return hashlib.sha256(handle.read()).hexdigest()[:12]
+
+          def git(*args):
+              subprocess.run(["git", *args], check=True)
+
+          failures = {}
+          for phase in ("before", "after"):
+              if phase == "before":
+                  git("checkout", "--quiet", __import__("os").environ["BEFORE_SHA"], "--", "crates/wm-verify/legacy")
+              else:
+                  git("checkout", "--quiet", "HEAD", "--", "crates/wm-verify/legacy")
+              print("phase %s harness native-service.mjs %s" % (phase, harness()), flush=True)
+              for name in ("native-service", "embedded", "accounts"):
+                  began = time.time()
+                  with ThreadPoolExecutor(max_workers=6) as pool:
+                      results = list(pool.map(run, [(name, i) for i in range(6)]))
+                  bad = [r for r in results if r[2] != 0]
+                  failures[(phase, name)] = len(bad)
+                  print("%s %s width 6: wall %ds, %d of 6 failed" % (phase, name, round(time.time() - began), len(bad)), flush=True)
+                  for _, index, code, seconds, stderr in results:
+                      if code != 0:
+                          print("  %s run %d exit %d in %ds %s" % (name, index, code, seconds, stderr.replace("\n", " | ")[:600]), flush=True)
+          print("summary %s" % sorted(failures.items()))
           PY
