@@ -18,10 +18,15 @@ on:
         type: string
         default: 49afdc82bcc8e24d413fac005e959d5ff86e2619
       kinds:
-        description: JSON array of measurements to run, each on its own runner (startup, recovery, idle, api, probes)
+        description: JSON array of measurements to run, each on its own runner (startup, recovery, idle, api, probes, parity)
         required: false
         type: string
         default: '["startup","recovery","idle","api"]'
+      ci_run:
+        description: Run id of the green rust-ci run on the same commit, whose runner and cargo reports the parity measurement reads
+        required: false
+        type: string
+        default: ""
       sweep_start:
         description: First offered rate of the api sweep, in requests per second
         required: false
@@ -241,6 +246,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 355
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -389,17 +397,64 @@ jobs:
             --baseline "$BASELINE_SHA" --source "$CANDIDATE_SHA" --tree "$CANDIDATE_TREE" \
             --baseline-tree "$BASELINE_TREE" --evidence "$EVIDENCE" \
             | tee "$WORK/recovery.json"
+      - name: Check the parity inputs
+        if: ${{ matrix.kind == 'parity' }}
+        env:
+          CI_RUN: ${{ inputs.ci_run }}
+        run: |
+          test -n "$CI_RUN"
+          test "$(xz -dc crates/wm-verify/frozen/registrations.json.xz | sha256sum | cut -d' ' -f1)" = "$(cat crates/wm-verify/frozen/registrations.sha256)"
+      - name: Download the runner and cargo reports of the candidate's CI run
+        if: ${{ matrix.kind == 'parity' }}
+        uses: actions/download-artifact@v7
+        with:
+          pattern: test-reports-*
+          merge-multiple: true
+          run-id: ${{ inputs.ci_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/ci-reports
+      - name: Freeze the predecessor's inventory, obligations, operations and registrations
+        if: ${{ matrix.kind == 'parity' }}
+        run: |
+          perf-bin/wm-verify inventory --source "$BASELINE_SHA" --evidence "$EVIDENCE" > "$WORK/inventory-summary.json"
+          perf-bin/wm-verify obligations --source "$BASELINE_SHA" --evidence "$EVIDENCE" > "$WORK/obligations-summary.json"
+          perf-bin/wm-verify operations --checkout "$BASELINE_CHECKOUT" --source "$BASELINE_SHA" > "$WORK/operations.json"
+          perf-bin/wm-verify operations --checkout "$BASELINE_CHECKOUT" --source "$BASELINE_SHA" --evidence "$EVIDENCE" > "$WORK/operations-summary.json"
+          xz -dc crates/wm-verify/frozen/registrations.json.xz > "$EVIDENCE/registrations.json"
+          ls -l "$EVIDENCE"
       - name: Freeze the predecessor's operations
         if: ${{ matrix.kind == 'probes' }}
         run: |
           perf-bin/wm-verify operations --checkout "$BASELINE_CHECKOUT" --source "$BASELINE_SHA" > "$WORK/operations.json"
           jq '{source, operations: (.observations.operations | length)}' "$WORK/operations.json"
       - name: Probe every HTTP operation on both sides
-        if: ${{ matrix.kind == 'probes' }}
+        if: ${{ matrix.kind == 'probes' || matrix.kind == 'parity' }}
         run: |
           perf-bin/wm-verify http-probes --baseline "$BASELINE_SHA" --baseline-checkout "$BASELINE_CHECKOUT" \
             --candidate "$CANDIDATE_SHA" --candidate-tree "$CANDIDATE_TREE" --binary "$NATIVE_BINARY" \
             --operations "$WORK/operations.json" --out "$WORK/probes" | tee "$WORK/probes-summary.json"
+      - name: Generate the parity witnesses and the parity evidence
+        if: ${{ matrix.kind == 'parity' }}
+        run: |
+          reports="$RUNNER_TEMP/ci-reports"
+          ls "$reports"
+          runner=()
+          for file in "$reports"/ui-vitest-*.json "$reports"/e2e-*.json "$reports"/mobile-shell.json "$reports"/contrast-gate.json "$reports"/package-vitest.json; do
+            if [ -f "$file" ]; then runner+=(--runner-report "$file"); fi
+          done
+          status=0
+          perf-bin/wm-verify parity-witnesses --baseline "$BASELINE_SHA" --baseline-tree "$BASELINE_TREE" \
+            --candidate "$CANDIDATE_SHA" --candidate-tree "$CANDIDATE_TREE" --checkout . \
+            --inventory "$EVIDENCE/inventory.json" --obligations "$EVIDENCE/obligations.json" \
+            --operations "$EVIDENCE/operations.json" --registrations "$EVIDENCE/registrations.json" \
+            "${runner[@]}" --probe-report "$WORK/probes/probes.json" --rust-report "$reports/cargo-test.json" \
+            --renames crates/wm-verify/frozen/parity-map.json --out "$WORK/witnesses.jsonl" --evidence "$EVIDENCE" \
+            > "$WORK/parity-witnesses.json" || status=$?
+          echo "parity-witnesses exit status $status"
+          jq -c 'to_entries | map({(.key): (if (.value | type) == "array" then (.value | length) elif (.value | type) == "object" then (.value | keys | length) else .value end)}) | add' "$WORK/parity-witnesses.json" || true
+          test -s "$EVIDENCE/parity.json"
+          jq -c '{passed, qualification_eligible, coverage}' "$EVIDENCE/parity.json" | cut -c1-2500
+          jq -r '.reasons[:8][]?' "$EVIDENCE/parity.json" | cut -c1-300
       - name: Measure idle memory and CPU in paired trials
         if: ${{ matrix.kind == 'idle' }}
         run: |
@@ -442,6 +497,7 @@ jobs:
           path: |
             ${{ runner.temp }}/evidence
             ${{ runner.temp }}/work/*.json
+            ${{ runner.temp }}/work/witnesses.jsonl
             ${{ runner.temp }}/work/probes
             ${{ runner.temp }}/work/sweep/load-sweep.json
           if-no-files-found: ignore
