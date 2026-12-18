@@ -192,13 +192,14 @@ jobs:
           pnpm --filter '@tickernelz/wardmote-server...' --filter '@tickernelz/wardmote-ui...' --filter '!@tickernelz/wardmote-runner' --workspace-concurrency=1 -r build
           cp -rT ui/dist server/ui-dist
       - name: Build the native release binary against the baseline board bundle
+        if: ${{ inputs.kinds != '["census"]' }}
         run: WARDMOTE_UI_DIST="$RUNNER_TEMP/baseline/server/ui-dist" cargo build --release -p wardmote --bin wardmote --locked --offline --no-default-features
       - name: Build the verifier
         run: cargo build -p wm-verify --bin wm-verify --locked --offline --no-default-features
       - name: Collect the measured binaries
         run: |
           mkdir -p perf-bin
-          cp target/release/wardmote perf-bin/wardmote
+          if [ -f target/release/wardmote ]; then cp target/release/wardmote perf-bin/wardmote; fi
           cp target/debug/wm-verify perf-bin/wm-verify
           ls -l perf-bin
       - name: Upload the measured binaries
@@ -376,7 +377,7 @@ jobs:
           path: perf-bin
       - name: Prepare the measurement
         run: |
-          chmod +x perf-bin/wardmote perf-bin/wm-verify
+          chmod +x perf-bin/*
           echo perf-bin >> .git/info/exclude
           mkdir -p "$RUNNER_TEMP/evidence" "$RUNNER_TEMP/work"
           {
@@ -389,7 +390,7 @@ jobs:
           } >> "$GITHUB_ENV"
           test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
           test -z "$(git status --porcelain)"
-          sha256sum perf-bin/wardmote perf-bin/wm-verify
+          sha256sum perf-bin/*
       - name: Measure startup readiness
         if: ${{ matrix.kind == 'startup' }}
         run: |
@@ -441,6 +442,12 @@ jobs:
           perf-bin/wm-verify http-probes --baseline "$BASELINE_SHA" --baseline-checkout "$BASELINE_CHECKOUT" \
             --candidate "$CANDIDATE_SHA" --candidate-tree "$CANDIDATE_TREE" --binary "$NATIVE_BINARY" \
             --operations "$WORK/operations.json" --out "$WORK/probes" | tee "$WORK/probes-summary.json"
+      - name: Use the pinned Node for case collection
+        if: ${{ matrix.kind == 'census' }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.18.0
+          package-manager-cache: false
       - name: Build the baseline Storybook index
         if: ${{ matrix.kind == 'census' }}
         run: |
