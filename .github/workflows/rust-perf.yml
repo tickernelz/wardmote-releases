@@ -23,7 +23,7 @@ on:
         type: string
         default: '["startup","recovery","idle","api"]'
       ci_run:
-        description: Run id of the green rust-ci run on the same commit, whose runner and cargo reports the parity measurement reads
+        description: Run id of the green rust-ci run for this exact commit (its workflow, title and result are checked), whose runner and cargo reports the parity measurement reads
         required: false
         type: string
         default: ""
@@ -96,6 +96,13 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
+      - name: Check the CI run the parity measurement reads
+        if: ${{ contains(inputs.kinds, 'parity') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN: ${{ inputs.ci_run }}
+          CANDIDATE_SHA: ${{ inputs.sha }}
+        run: node .github/scripts/check-ci-run.mjs --run "$CI_RUN" --sha "$CANDIDATE_SHA"
       - name: Pin source timestamps
         run: |
           commit="$(git rev-parse HEAD)"
@@ -400,9 +407,10 @@ jobs:
       - name: Check the parity inputs
         if: ${{ matrix.kind == 'parity' }}
         env:
+          GH_TOKEN: ${{ github.token }}
           CI_RUN: ${{ inputs.ci_run }}
         run: |
-          test -n "$CI_RUN"
+          node .github/scripts/check-ci-run.mjs --run "$CI_RUN" --sha "$CANDIDATE_SHA" --out "$WORK/ci-run.json"
           test "$(xz -dc crates/wm-verify/frozen/registrations.json.xz | sha256sum | cut -d' ' -f1)" = "$(cat crates/wm-verify/frozen/registrations.sha256)"
       - name: Download the runner and cargo reports of the candidate's CI run
         if: ${{ matrix.kind == 'parity' }}
