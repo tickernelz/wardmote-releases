@@ -1096,7 +1096,10 @@ jobs:
           main="${BASE_SHA:-origin/main}"
           target/debug/wm-verify ts-retirement --main "$main" > "$RUNNER_TEMP/ts-retirement.json"
           jq -r '"ready: \(.ready); blockers: \(.blockers | length); retired paths still tracked: \(.paths | length)"' "$RUNNER_TEMP/ts-retirement.json"
-          target/debug/wm-verify main-delta --check --main "$main" > "$RUNNER_TEMP/main-delta.json"
+          if ! target/debug/wm-verify main-delta --check --main "$main" > "$RUNNER_TEMP/main-delta.json"; then
+            jq '{unmapped, invalid, stale}' "$RUNNER_TEMP/main-delta.json"
+            exit 1
+          fi
       - name: Upload the TypeScript retirement reports
         if: always()
         uses: actions/upload-artifact@v7
@@ -1456,8 +1459,8 @@ jobs:
       actions: write
     timeout-minutes: 40
     env:
-      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
-      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "0"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
     steps:
       - name: Check out the source
         env:
@@ -1595,6 +1598,12 @@ jobs:
           fi
           test -s ui/dist/share.html
           find ui/dist -exec touch -h -t 200001010000 {} +
+      - name: Compile the workspace crates unoptimized and the dependencies at opt-level 1
+        run: |
+          test ! -e .cargo/config.toml
+          mkdir -p .cargo
+          printf '%s\n' '[profile.dev.package."*"]' 'opt-level = 1' '[profile.test.package."*"]' 'opt-level = 1' > .cargo/config.toml
+          cat .cargo/config.toml
       - name: Restore the Cargo cache
         id: cargo-cache
         uses: actions/cache/restore@v6
@@ -1604,10 +1613,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-test-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ inputs.sha }}
+          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-test-opt0-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ inputs.sha }}
           restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-test-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-            rust-ci-v3-${{ runner.os }}-main-test-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-test-opt0-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+            rust-ci-v3-${{ runner.os }}-main-test-opt0-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - name: Align restored target timestamps
         run: bash .github/scripts/rust-ci-invalidate-fallback.sh
       - name: Fetch locked crates
@@ -1789,7 +1798,7 @@ jobs:
         if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
         env:
           GH_TOKEN: ${{ github.token }}
-          CACHE_PREFIX: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-test-opt1-
+          CACHE_PREFIX: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-test-opt0-
         run: bash .github/scripts/rust-ci-prune-caches.sh keep 1
   runner-tests:
     name: Runner tests
