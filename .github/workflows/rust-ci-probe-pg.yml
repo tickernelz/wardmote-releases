@@ -1,0 +1,86 @@
+# Temporary probe for the service oracle flake; removed once the run is read.
+name: Rust CI probe pg
+run-name: Rust CI probe pg ${{ inputs.ref }} @ ${{ inputs.sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Source branch label
+        required: true
+        type: string
+      sha:
+        description: Source commit label
+        required: true
+        type: string
+      base:
+        description: Unused
+        required: false
+        type: string
+        default: ""
+permissions:
+  contents: read
+jobs:
+  pg:
+    name: Membership query timing
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Run the membership read against stock PostgreSQL
+        run: |
+          set -e
+          pg_bin="$(find /usr/lib/postgresql -path '*/bin/initdb' -type f | sort -V | tail -n 1 | xargs dirname)"
+          "$pg_bin/postgres" --version
+          nproc
+          work="$RUNNER_TEMP/pgprobe"
+          mkdir -p "$work"
+          "$pg_bin/initdb" -D "$work/data" -A trust -U probe --no-sync >/dev/null
+          "$pg_bin/pg_ctl" -D "$work/data" -o "-c listen_addresses='' -c unix_socket_directories=$work -c fsync=off" -l "$work/pg.log" -w start >/dev/null
+          P="psql -h $work -U probe -d postgres -q -v ON_ERROR_STOP=1"
+          cat > "$work/schema.sql" <<'SQL'
+          CREATE TABLE documents (id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL, company_id uuid NOT NULL, title text, format text DEFAULT 'markdown' NOT NULL, latest_body text NOT NULL, latest_revision_number integer DEFAULT 1 NOT NULL, created_at timestamptz DEFAULT now() NOT NULL, updated_at timestamptz DEFAULT now() NOT NULL);
+          CREATE TABLE document_memberships (id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL, company_id uuid NOT NULL, document_id uuid NOT NULL REFERENCES documents(id) ON DELETE CASCADE, user_id text NOT NULL, starred_at timestamptz, created_at timestamptz DEFAULT now() NOT NULL, updated_at timestamptz DEFAULT now() NOT NULL);
+          CREATE INDEX document_memberships_company_user_starred_idx ON document_memberships (company_id, user_id, starred_at);
+          CREATE UNIQUE INDEX document_memberships_company_user_document_uq ON document_memberships (company_id, user_id, document_id);
+          CREATE TABLE projects (id uuid PRIMARY KEY, company_id uuid, archived_at timestamptz);
+          CREATE TABLE project_memberships (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company_id uuid NOT NULL, project_id uuid NOT NULL, user_id text NOT NULL, state text NOT NULL DEFAULT 'joined', starred_at timestamptz, updated_at timestamptz DEFAULT now() NOT NULL);
+          CREATE TABLE agents (id uuid PRIMARY KEY, company_id uuid, status text NOT NULL DEFAULT 'idle');
+          CREATE TABLE agent_memberships (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company_id uuid NOT NULL, agent_id uuid NOT NULL, user_id text NOT NULL, state text NOT NULL DEFAULT 'joined', starred_at timestamptz, updated_at timestamptz DEFAULT now() NOT NULL);
+          CREATE TABLE company_memberships (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company_id uuid NOT NULL, principal_type text NOT NULL, principal_id text NOT NULL, status text DEFAULT 'active' NOT NULL);
+          INSERT INTO company_memberships(company_id, principal_type, principal_id) VALUES ('11111111-1111-1111-1111-111111111111','user','viewer-1');
+          SQL
+          cat > "$work/load.sql" <<'SQL'
+          WITH records AS (INSERT INTO documents(id,company_id,latest_body) SELECT md5('limit-doc:'||n)::uuid,'11111111-1111-1111-1111-111111111111','' FROM generate_series(1,16384) n RETURNING id)
+          INSERT INTO document_memberships(company_id,user_id,document_id,starred_at) SELECT '11111111-1111-1111-1111-111111111111','viewer-1',id,'2026-12-01 00:00:00.000123+00' FROM records;
+          SQL
+          cat > "$work/q.sql" <<'SQL'
+          EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF)
+          WITH resources(kind, id, has_left, starred_at, updated_at) AS MATERIALIZED (
+            SELECT 'project', m.project_id, m.state = 'left', CASE WHEN p.archived_at IS NULL THEN m.starred_at END, m.updated_at
+            FROM public.project_memberships m JOIN public.projects p ON p.id = m.project_id AND p.company_id IS NOT DISTINCT FROM m.company_id
+            WHERE m.company_id = '11111111-1111-1111-1111-111111111111' AND m.user_id = 'viewer-1'
+            UNION ALL
+            SELECT 'agent', m.agent_id, m.state = 'left', CASE WHEN a.status <> 'terminated' THEN m.starred_at END, m.updated_at
+            FROM public.agent_memberships m JOIN public.agents a ON a.id = m.agent_id AND a.company_id IS NOT DISTINCT FROM m.company_id
+            WHERE m.company_id = '11111111-1111-1111-1111-111111111111' AND m.user_id = 'viewer-1'
+            UNION ALL
+            SELECT 'document', m.document_id, NULL, m.starred_at, m.updated_at
+            FROM public.document_memberships m JOIN public.documents d ON d.id = m.document_id AND d.company_id IS NOT DISTINCT FROM m.company_id
+            WHERE m.company_id = '11111111-1111-1111-1111-111111111111' AND m.user_id = 'viewer-1'
+            LIMIT 16385
+          ), by_kind AS (
+            SELECT kind, json_agg(id ORDER BY date_trunc('milliseconds', starred_at) DESC, id) FILTER (WHERE starred_at IS NOT NULL) AS stars,
+                   json_object_agg(id, to_char(starred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) FILTER (WHERE starred_at IS NOT NULL) AS dates, max(updated_at) AS latest
+            FROM resources GROUP BY kind)
+          SELECT CASE WHEN (SELECT count(*) FROM resources) <= 16384 THEN json_build_object('s', (SELECT stars FROM by_kind WHERE kind='document'), 'd', (SELECT dates FROM by_kind WHERE kind='document'))::text END;
+          SQL
+          $P -f "$work/schema.sql"
+          $P -f "$work/load.sql"
+          $P -At -c "show jit; select pg_jit_available(); show jit_above_cost; select relname, n_live_tup, last_autoanalyze from pg_stat_user_tables where relname in ('documents','document_memberships')"
+          echo "=== defaults, no statistics"
+          $P -f "$work/q.sql" | grep -E "Execution Time|Planning Time|JIT|Functions|Timing|Hash Join|Nested Loop|Seq Scan|Merge"
+          echo "=== jit off"
+          $P -c "set jit=off" -f "$work/q.sql" | grep -E "Execution Time|Planning Time|JIT"
+          echo "=== after ANALYZE"
+          $P -c "analyze"
+          $P -f "$work/q.sql" | grep -E "Execution Time|Planning Time|JIT|Hash Join|Nested Loop"
+          "$pg_bin/pg_ctl" -D "$work/data" -m fast stop >/dev/null
