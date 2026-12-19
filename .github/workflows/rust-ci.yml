@@ -2477,7 +2477,7 @@ jobs:
         env:
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
-          SOURCE_FETCH_DEPTH: "1"
+          SOURCE_FETCH_DEPTH: "0"
           SOURCE_FETCH_TAGS: "false"
         run: |
           if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
@@ -2580,7 +2580,7 @@ jobs:
 
           commands = [
               ("adapters", 'target/debug/wm-verify adapters --matrix all --profiles backlog-burst,recovery-crash-matrix --lifetimes cold,warm > "$RUNNER_TEMP/verifier-reports/adapters.json"'),
-              ("integrations", 'target/debug/wm-verify integrations --catalog all --bridge absent,present --cases duplicate,revoked,interrupted,nominal --checkout . > "$RUNNER_TEMP/verifier-reports/integrations.json"'),
+              ("integrations", 'source=""; if target/debug/wm-verify integrations --help | grep -q -e --source; then source="--source $(git merge-base HEAD origin/main)"; fi; target/debug/wm-verify integrations --catalog all --bridge absent,present --cases duplicate,revoked,interrupted,nominal --checkout . $source > "$RUNNER_TEMP/verifier-reports/integrations.json"'),
               ("recovery", 'target/debug/wm-verify recovery --repeat "$WM_VERIFY_RECOVERY_REPEAT" --faults all > "$RUNNER_TEMP/verifier-reports/recovery.json"'),
               ("distribution", 'target/debug/wm-verify distribution --binary "$PWD/target/debug/wardmote" > "$RUNNER_TEMP/verifier-reports/distribution.json"'),
           ]
