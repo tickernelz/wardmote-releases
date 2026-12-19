@@ -28,7 +28,7 @@ on:
         type: string
         default: always
       audit:
-        description: always runs the Dependency audit job; skip leaves it out for a commit that changes none of Cargo.lock, packages/wardmote-runner/runner/Cargo.lock, pnpm-lock.yaml, deny.toml and rust-toolchain.toml (public-ci.sh decides; --audit forces always and the final qualification run uses it)
+        description: always runs the Dependency audit job; skip leaves it out for a commit that changes none of Cargo.lock, pnpm-lock.yaml, deny.toml and rust-toolchain.toml (public-ci.sh decides; --audit forces always and the final qualification run uses it)
         required: false
         type: string
         default: always
@@ -99,24 +99,15 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP" "$name/cargo-deny"
           install -m 0755 "$RUNNER_TEMP/$name/cargo-deny" "$HOME/.cargo/bin/cargo-deny"
           cargo deny --version
-      - name: Check advisories, licenses, bans and sources of both Cargo workspaces
-        run: |
-          status=0
-          for manifest in Cargo.toml packages/wardmote-runner/runner/Cargo.toml; do
-            echo "::group::cargo deny $manifest"
-            cargo deny --manifest-path "$manifest" --locked check --show-stats advisories licenses bans sources || status=1
-            echo "::endgroup::"
-          done
-          exit "$status"
+      - name: Check advisories, licenses, bans and sources of the Cargo workspace
+        run: cargo deny --locked check --show-stats advisories licenses bans sources
       - name: Count what the Rust audit covered
         if: ${{ !cancelled() }}
         run: |
           database="$(find "$HOME/.cargo/advisory-dbs" -type d -name crates | head -n 1)"
           echo "advisories in the database: $(find "$database" -name 'RUSTSEC-*.md' | wc -l)"
-          for manifest in Cargo.toml packages/wardmote-runner/runner/Cargo.toml; do
-            echo "$manifest: $(cargo metadata --locked --format-version 1 --manifest-path "$manifest" | jq '.packages | length') packages"
-          done
-          cargo deny --manifest-path Cargo.toml --locked list --format tsv | cut -f1 | sort -u | sed 's/^/license in use: /'
+          echo "packages audited: $(cargo metadata --locked --format-version 1 | jq '.packages | length')"
+          cargo deny --locked list --layout license --format tsv | cut -f1 | sort -u | sed 's/^/license in use: /'
       - name: Set up Node.js
         if: ${{ !cancelled() }}
         uses: actions/setup-node@v7
