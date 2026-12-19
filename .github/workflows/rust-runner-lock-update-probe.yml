@@ -60,14 +60,19 @@ jobs:
           toolchain="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' packages/wardmote-runner/rust-toolchain.toml)"
           rustup toolchain install "$toolchain" --profile minimal
           rustup default "$toolchain"
-      - name: Explain url and crypto-bigint
+      - name: Update the vulnerable and yanked crates
         run: |
           cd packages/wardmote-runner/runner
-          cargo update -p url --precise 2.5.9 || true
-          echo ---- tree url
-          cargo tree -i url@2.5.8 --edges normal -e no-dev --depth 3 | head -30 || true
-          echo ---- tree crypto-bigint
-          cargo tree -i crypto-bigint@0.5.5 | head -30 || true
-          echo ---- tree pin-utils
-          cargo tree -i pin-utils | head -12 || true
-          grep -n "^url\|^idna\|^reqwest\|^aws-sigv4\|^aws-sdk" Cargo.toml crates/*/Cargo.toml | head
+          cp Cargo.lock "$RUNNER_TEMP/before.lock"
+          for package in rustls webpki-roots rustls-webpki ctutils tokio rustix serde_json pin-project-lite serde serde_core serde_derive; do
+            cargo update -p "$package"
+          done
+          cargo update -p url --precise 2.5.9
+          node ../../../.github/scripts/cargo-lock-delta.mjs Cargo.lock "$RUNNER_TEMP/before.lock" Cargo.lock || true
+          cargo metadata --locked --format-version 1 >/dev/null
+      - name: Upload the updated lockfile
+        uses: actions/upload-artifact@v7
+        with:
+          name: runner-cargo-lock
+          path: packages/wardmote-runner/runner/Cargo.lock
+          if-no-files-found: error
