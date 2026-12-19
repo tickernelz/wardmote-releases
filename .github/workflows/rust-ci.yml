@@ -52,6 +52,9 @@ jobs:
     name: UI typecheck
     if: ${{ inputs.lane != 'fast' && (inputs.ui != 'skip' || inputs.ref == 'rust') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     timeout-minutes: 20
     steps:
       - name: Check out the source
@@ -160,7 +163,16 @@ jobs:
       - name: Build the workspace packages the board UI typecheck imports
         run: pnpm --filter @tickernelz/wardmote-plugin-sdk ensure-build-deps
       - name: Typecheck the board UI
+        id: ui-typecheck-step
         run: pnpm --filter @tickernelz/wardmote-ui typecheck
+      - name: Cancel the run after the board UI typecheck failed
+        if: ${{ failure() && steps.ui-typecheck-step.outcome == 'failure' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE: UI typecheck
+        run: |
+          echo "::error title=Gate failed::$GATE failed, so this run is cancelled: the commit has to change. Read the failure with public-ci.sh failures $GITHUB_RUN_ID."
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
   ui-build:
     name: UI build
     runs-on: ubuntu-latest
@@ -279,8 +291,17 @@ jobs:
           path: ui/dist
           key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-${{ inputs.sha }}
       - name: Build the board UI
+        id: ui-dist-build
         if: steps.ui-dist-cache.outputs.cache-hit != 'true'
         run: pnpm --filter @tickernelz/wardmote-ui build
+      - name: Cancel the run after the board UI build failed
+        if: ${{ failure() && steps.ui-dist-build.outcome == 'failure' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE: UI build
+        run: |
+          echo "::error title=Gate failed::$GATE failed, so this run is cancelled: the commit has to change. Read the failure with public-ci.sh failures $GITHUB_RUN_ID."
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
       - name: Validate the board UI distribution
         run: |
           test -s ui/dist/index.html
@@ -1260,6 +1281,9 @@ jobs:
       - build
       - fmt
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     timeout-minutes: 45
     steps:
       - name: Check out the source
@@ -1395,6 +1419,7 @@ jobs:
             exit 1
           fi
       - name: Check the main delta ledger and report TypeScript retirement readiness
+        id: main-delta
         env:
           BASE_SHA: ${{ inputs.base }}
         run: |
@@ -1409,6 +1434,14 @@ jobs:
             jq '{unmapped, invalid, stale}' "$RUNNER_TEMP/main-delta.json"
             exit 1
           fi
+      - name: Cancel the run after the main delta ledger check failed
+        if: ${{ failure() && steps.main-delta.outcome == 'failure' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE: Main delta ledger
+        run: |
+          echo "::error title=Gate failed::$GATE failed, so this run is cancelled: the commit has to change. Read the failure with public-ci.sh failures $GITHUB_RUN_ID."
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
       - name: Upload the TypeScript retirement reports
         if: always()
         uses: actions/upload-artifact@v7
@@ -1470,6 +1503,9 @@ jobs:
   fmt:
     name: Rust format
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     timeout-minutes: 10
     steps:
       - name: Check out the source
@@ -1518,7 +1554,16 @@ jobs:
           rustup show active-toolchain
           cargo fmt --version
       - name: Check Rust formatting
+        id: fmt-check
         run: cargo fmt --all -- --check
+      - name: Cancel the run after the Rust format check failed
+        if: ${{ failure() && steps.fmt-check.outcome == 'failure' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE: Rust format
+        run: |
+          echo "::error title=Gate failed::$GATE failed, so this run is cancelled: the commit has to change. Read the failure with public-ci.sh failures $GITHUB_RUN_ID."
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
   dependency-audit:
     name: Dependency audit
     if: ${{ inputs.lane != 'fast' && inputs.audit != 'skip' }}
@@ -1700,14 +1745,24 @@ jobs:
       - name: Fetch locked crates
         run: cargo fetch --locked
       - name: Check the workspace
+        id: cargo-check
         run: cargo check --workspace --all-targets --locked --offline --no-default-features
       - name: Run clippy when the pinned toolchain provides it
+        id: cargo-clippy
         run: |
           if cargo clippy --version >/dev/null 2>&1; then
             cargo clippy --workspace --all-targets --locked --offline --no-default-features
           else
             printf 'clippy is unavailable on the pinned toolchain; skipping\n'
           fi
+      - name: Cancel the run after the Rust check or clippy failed
+        if: ${{ failure() && (steps.cargo-check.outcome == 'failure' || steps.cargo-clippy.outcome == 'failure') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE: Rust check and clippy
+        run: |
+          echo "::error title=Gate failed::$GATE failed, so this run is cancelled: the commit has to change. Read the failure with public-ci.sh failures $GITHUB_RUN_ID."
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
       - name: Record cached source revision
         if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
         run: |
@@ -1819,7 +1874,16 @@ jobs:
       - name: Fetch locked crates
         run: cargo fetch --locked
       - name: Build the workspace binaries
+        id: cargo-build
         run: cargo build --workspace --bins --locked --offline --no-default-features
+      - name: Cancel the run after the Rust build failed
+        if: ${{ failure() && steps.cargo-build.outcome == 'failure' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE: Rust build
+        run: |
+          echo "::error title=Gate failed::$GATE failed, so this run is cancelled: the commit has to change. Read the failure with public-ci.sh failures $GITHUB_RUN_ID."
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
       - name: Upload the Rust server binaries
         uses: actions/upload-artifact@v7
         with:
