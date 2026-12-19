@@ -1,0 +1,75 @@
+name: Rust CI cancel probe
+run-name: Rust CI cancel probe ${{ inputs.mode }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        required: true
+        type: string
+      sha:
+        required: true
+        type: string
+      mode:
+        required: false
+        type: string
+        default: inline
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-ci-cancel-probe-${{ inputs.mode }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  gate:
+    name: Probe gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Fail like a format check
+        run: exit 1
+      - name: Cancel the run
+        if: ${{ failure() && inputs.mode == 'inline' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
+  gate-watch:
+    name: Probe gate watcher
+    needs: gate
+    if: ${{ failure() && inputs.mode == 'watcher' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Cancel the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
+  other:
+    name: Probe long job
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Wait
+        run: sleep 150
+
+  other-after:
+    name: Probe job after the long one
+    needs: other
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo reached
