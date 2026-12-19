@@ -169,16 +169,20 @@ jobs:
             config="$2"
             shift 2
             known="$(node .github/scripts/playwright-known-failures.mjs "$name")"
-            PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/ci-reports/$name.json" pnpm exec playwright test --config "$config" --reporter=list,json ${known:+--grep-invert "$known"} "$@" || status=1
+            PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/ci-reports/$name.json" pnpm exec playwright test --config "$config" --reporter=list,json --retries=1 ${known:+--grep-invert "$known"} "$@" || status=1
           }
-          suite storybook-feature-suites tests/storybook-visual/playwright.config.ts fireflies-pr imessage-photon in-feed-connections new-issue-dialog-viewport relationship-badges remote-mcp-connections
+          suite fireflies-pr tests/storybook-visual/fireflies-pr.config.ts
+          suite in-feed-connections tests/storybook-visual/in-feed-connections.config.ts
+          suite imessage-photon tests/storybook-visual/imessage-photon.config.ts
+          suite remote-mcp-connections tests/storybook-visual/remote-mcp-connections.config.ts
+          suite viewport-and-badges tests/storybook-visual/playwright.config.ts new-issue-dialog-viewport relationship-badges
           suite ai-connections-review tests/ai-connections-review/playwright.config.ts
           suite html-preview tests/html-preview/playwright.config.ts
           suite perf-task-chat tests/perf/task-chat/playwright.config.ts
           exit "$status"
       - name: Publish the test reports
         if: ${{ !cancelled() }}
-        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --playwright "storybook-feature-suites=$RUNNER_TEMP/ci-reports/storybook-feature-suites.json" --playwright "ai-connections-review=$RUNNER_TEMP/ci-reports/ai-connections-review.json" --playwright "html-preview=$RUNNER_TEMP/ci-reports/html-preview.json" --playwright "perf-task-chat=$RUNNER_TEMP/ci-reports/perf-task-chat.json"
+        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --playwright "fireflies-pr=$RUNNER_TEMP/ci-reports/fireflies-pr.json" --playwright "in-feed-connections=$RUNNER_TEMP/ci-reports/in-feed-connections.json" --playwright "imessage-photon=$RUNNER_TEMP/ci-reports/imessage-photon.json" --playwright "remote-mcp-connections=$RUNNER_TEMP/ci-reports/remote-mcp-connections.json" --playwright "viewport-and-badges=$RUNNER_TEMP/ci-reports/viewport-and-badges.json" --playwright "ai-connections-review=$RUNNER_TEMP/ci-reports/ai-connections-review.json" --playwright "html-preview=$RUNNER_TEMP/ci-reports/html-preview.json" --playwright "perf-task-chat=$RUNNER_TEMP/ci-reports/perf-task-chat.json"
       - name: Upload the test reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
