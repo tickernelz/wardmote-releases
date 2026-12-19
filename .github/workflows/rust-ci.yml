@@ -679,7 +679,7 @@ jobs:
       - name: Run the standalone Node suites
         run: |
           mkdir -p "$RUNNER_TEMP/ci-reports"
-          mapfile -t files < <(git ls-files -- 'apps/local-browser/*.test.mjs' 'scripts/*.test.mjs' 'scripts/*.test.js' '.github/scripts/tests/*.test.mjs' '.agents/skills/*.test.mjs' 'tests/e2e/*.test.mjs' 'tests/e2e/*.test.mts')
+          mapfile -t files < <(git ls-files -- 'apps/local-browser/*.test.mjs' 'scripts/*.test.mjs' 'scripts/*.test.js' '.github/scripts/tests/*.test.mjs' '.agents/skills/*.test.mjs' 'tests/e2e/*.test.mjs' 'tests/e2e/*.test.mts' 'tests/runner-e2e/native-completion-*.test.mjs')
           echo "node files=${#files[@]}"
           test "${#files[@]}" -gt 0
           node --test --test-reporter=./.github/scripts/node-test-report.mjs --test-reporter-destination="$RUNNER_TEMP/ci-reports/standalone-node.json" "${files[@]}"
