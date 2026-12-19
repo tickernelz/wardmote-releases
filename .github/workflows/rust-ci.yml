@@ -2568,9 +2568,7 @@ jobs:
       - name: Prepare the verifier report directory
         run: mkdir -p "$RUNNER_TEMP/verifier-reports"
       - name: Record the source inventory
-        env:
-          SOURCE_SHA: ${{ inputs.sha }}
-        run: target/debug/wm-verify inventory --source "$SOURCE_SHA" > "$RUNNER_TEMP/verifier-reports/inventory.json"
+        run: target/debug/wm-verify inventory --source "$(git merge-base HEAD origin/main)" > "$RUNNER_TEMP/verifier-reports/inventory.json"
       - name: Run the verifier oracles in parallel
         run: |
           python3 - <<'PY'
