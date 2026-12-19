@@ -1251,7 +1251,9 @@ jobs:
   perf-budget:
     name: UI performance budget
     if: ${{ inputs.lane != 'fast' }}
-    needs: build
+    needs:
+      - build
+      - fmt
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -2302,7 +2304,9 @@ jobs:
   verifier:
     name: Verifier oracles
     if: ${{ inputs.lane != 'fast' }}
-    needs: build
+    needs:
+      - build
+      - fmt
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -2456,7 +2460,9 @@ jobs:
   verifier-predecessor:
     name: Verifier predecessor oracles
     if: ${{ vars.WARDMOTE_RUST_PREDECESSOR_ORACLES == 'true' && inputs.lane != 'fast' }}
-    needs: build
+    needs:
+      - build
+      - fmt
     runs-on: ubuntu-latest
     permissions:
       contents: read
