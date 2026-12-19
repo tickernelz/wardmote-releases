@@ -108,6 +108,13 @@ jobs:
           echo "advisories in the database: $(find "$database" -name 'RUSTSEC-*.md' | wc -l)"
           echo "packages audited: $(cargo metadata --locked --format-version 1 | jq '.packages | length')"
           cargo deny --locked list --layout license --format tsv | cut -f1 | sort -u | sed 's/^/license in use: /'
+      - name: Inspect cargo deny list output
+        if: ${{ !cancelled() }}
+        run: |
+          cargo deny --locked list --layout license --format tsv | head -4 | cat -A | cut -c1-220
+          cargo deny --locked list --layout crate --format tsv | head -3 | cat -A | cut -c1-220
+          cargo deny --locked list --layout license --format json | head -c 500; echo
+          cargo deny --locked list --layout license --format json | jq 'keys | length'
       - name: Set up Node.js
         if: ${{ !cancelled() }}
         uses: actions/setup-node@v7
