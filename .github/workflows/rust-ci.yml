@@ -704,6 +704,149 @@ jobs:
           path: ${{ runner.temp }}/test-reports/
           if-no-files-found: error
           retention-days: 14
+  storybook-browser-tests:
+    name: Storybook browser suites
+    if: ${{ inputs.lane != 'fast' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 40
+    steps:
+      - name: Check out the source
+        env:
+          SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          SOURCE_SHA: ${{ inputs.sha }}
+          SOURCE_FETCH_DEPTH: "1"
+          SOURCE_FETCH_TAGS: "false"
+        run: |
+          if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
+            echo "the sha input must be a full 40-character commit sha"
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/source-deploy-key"
+          known_hosts="$RUNNER_TEMP/source-known-hosts"
+          trap 'rm -f "$key"' EXIT
+          printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
+          printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts"
+          git init --quiet "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git remote add origin git@github.com:tickernelz/wardmote.git
+          if [ "$SOURCE_FETCH_DEPTH" = 0 ]; then
+            git fetch --quiet --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+          else
+            tags=--no-tags
+            [ "$SOURCE_FETCH_TAGS" = true ] && tags=--tags
+            git fetch --quiet "$tags" --depth="$SOURCE_FETCH_DEPTH" origin "$SOURCE_SHA"
+          fi
+          git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
+          git checkout --quiet --detach "$SOURCE_SHA"
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        env:
+          NPM_CONFIG_AUDIT: "false"
+          NPM_CONFIG_FUND: "false"
+          NPM_CONFIG_UPDATE_NOTIFIER: "false"
+        with:
+          version: 11.29.1
+          run_install: false
+      - name: Locate pnpm store
+        id: store
+        shell: bash
+        run: |
+          echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+          echo "arch=$(node -p 'process.arch')" >> "$GITHUB_OUTPUT"
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            node_modules
+            */node_modules
+            packages/*/node_modules
+            packages/*/*/node_modules
+            packages/plugins/*/*/node_modules
+          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
+      - name: Restore pnpm store
+        id: pnpm-store
+        if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.store.outputs.path }}
+          key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-
+      - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          if ! pnpm install --frozen-lockfile; then
+            echo '::notice title=Lockfile::checked-in lockfile is stale for this tree; resolving it inline'
+            pnpm install --resolution-only --ignore-scripts --no-frozen-lockfile
+            pnpm install --frozen-lockfile
+          fi
+      - name: Run the root postinstall over the restored node_modules
+        if: steps.modules.outputs.cache-hit == 'true'
+        shell: bash
+        run: pnpm run --if-present postinstall
+      - name: Save node_modules
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            node_modules
+            */node_modules
+            packages/*/node_modules
+            packages/*/*/node_modules
+            packages/plugins/*/*/node_modules
+          key: ${{ steps.modules.outputs.cache-primary-key }}
+      - name: Prune the pnpm store to this lockfile
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: pnpm store prune
+      - name: Save pnpm store
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.store.outputs.path }}
+          key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Build Storybook
+        run: |
+          pnpm --filter @tickernelz/wardmote-ui run build-storybook
+          test -s ui/storybook-static/index.json
+      - name: Install Chromium
+        timeout-minutes: 10
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Run the Storybook Playwright suites
+        run: |
+          mkdir -p "$RUNNER_TEMP/ci-reports"
+          status=0
+          suite() {
+            name="$1"
+            config="$2"
+            shift 2
+            PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/ci-reports/$name.json" pnpm exec playwright test --config "$config" --reporter=list,json "$@" || status=1
+          }
+          suite storybook-feature-suites tests/storybook-visual/playwright.config.ts fireflies-pr imessage-photon in-feed-connections new-issue-dialog-viewport relationship-badges remote-mcp-connections
+          suite ai-connections-review tests/ai-connections-review/playwright.config.ts
+          suite html-preview tests/html-preview/playwright.config.ts
+          suite perf-task-chat tests/perf/task-chat/playwright.config.ts
+          exit "$status"
+      - name: Publish the test reports
+        if: ${{ !cancelled() }}
+        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --playwright "storybook-feature-suites=$RUNNER_TEMP/ci-reports/storybook-feature-suites.json" --playwright "ai-connections-review=$RUNNER_TEMP/ci-reports/ai-connections-review.json" --playwright "html-preview=$RUNNER_TEMP/ci-reports/html-preview.json" --playwright "perf-task-chat=$RUNNER_TEMP/ci-reports/perf-task-chat.json"
+      - name: Upload the test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-storybook-browser-tests
+          path: ${{ runner.temp }}/test-reports/
+          if-no-files-found: error
+          retention-days: 14
   e2e:
     name: E2E (${{ matrix.shard }})
     if: ${{ inputs.lane != 'fast' && (inputs.ui != 'skip' || inputs.ref == 'rust') }}
