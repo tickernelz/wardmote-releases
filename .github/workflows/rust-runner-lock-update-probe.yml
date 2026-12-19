@@ -18,9 +18,7 @@ concurrency:
   group: rust-runner-lock-update-probe-${{ inputs.ref }}
   cancel-in-progress: true
 env:
-  CARGO_TERM_COLOR: always
-  CARGO_DENY_VERSION: 0.22.3
-  CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+  CARGO_TERM_COLOR: never
 jobs:
   update:
     name: Update the runner lockfile
@@ -60,36 +58,16 @@ jobs:
       - name: Set up the runner toolchain
         run: |
           toolchain="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' packages/wardmote-runner/rust-toolchain.toml)"
-          test -n "$toolchain"
           rustup toolchain install "$toolchain" --profile minimal
           rustup default "$toolchain"
-          rustup show active-toolchain
-      - name: Install cargo-deny
-        run: |
-          name="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl"
-          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/$name.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/$name.tar.gz"
-          echo "$CARGO_DENY_SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum --check --strict
-          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP" "$name/cargo-deny"
-          install -m 0755 "$RUNNER_TEMP/$name/cargo-deny" "$HOME/.cargo/bin/cargo-deny"
-          cargo deny --version
-      - name: Audit the runner lockfile before
-        run: |
-          cargo deny --manifest-path packages/wardmote-runner/runner/Cargo.toml --locked check --show-stats advisories 2>&1 | sed -E 's/\x1b\[[0-9;]*m//g' | grep -E "^(error|warning)\[|advisories (ok|FAILED)" | sort | uniq -c || true
-      - name: Update the vulnerable and yanked crates
+      - name: Explain url and crypto-bigint
         run: |
           cd packages/wardmote-runner/runner
-          cp Cargo.lock "$RUNNER_TEMP/before.lock"
-          for package in rustls webpki-roots rustls-webpki ctutils tokio rustix url serde_json pin-project-lite serde serde_core serde_derive; do
-            cargo update -p "$package" || echo "::warning::cargo update -p $package failed"
-          done
-          node ../../../.github/scripts/cargo-lock-delta.mjs Cargo.lock "$RUNNER_TEMP/before.lock" Cargo.lock
-      - name: Audit the runner lockfile after
-        if: ${{ !cancelled() }}
-        run: |
-          cargo deny --manifest-path packages/wardmote-runner/runner/Cargo.toml check --show-stats advisories 2>&1 | sed -E 's/\x1b\[[0-9;]*m//g' | grep -E "^(error|warning)\[|advisories (ok|FAILED)|^   ├ ID:|Solution" | head -60 || true
-      - name: Upload the updated lockfile
-        uses: actions/upload-artifact@v7
-        with:
-          name: runner-cargo-lock
-          path: packages/wardmote-runner/runner/Cargo.lock
-          if-no-files-found: error
+          cargo update -p url --precise 2.5.9 || true
+          echo ---- tree url
+          cargo tree -i url@2.5.8 --edges normal -e no-dev --depth 3 | head -30 || true
+          echo ---- tree crypto-bigint
+          cargo tree -i crypto-bigint@0.5.5 | head -30 || true
+          echo ---- tree pin-utils
+          cargo tree -i pin-utils | head -12 || true
+          grep -n "^url\|^idna\|^reqwest\|^aws-sigv4\|^aws-sdk" Cargo.toml crates/*/Cargo.toml | head
