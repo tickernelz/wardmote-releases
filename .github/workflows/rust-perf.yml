@@ -74,6 +74,7 @@ jobs:
           KINDS: ${{ inputs.kinds }}
         run: echo "others=$(jq -c '[.[] | select(. != "api")]' <<<"$KINDS")" >> "$GITHUB_OUTPUT"
       - name: Check out the source
+        timeout-minutes: 10
         env:
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
@@ -90,7 +91,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
           printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
           git init --quiet "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
           git remote add origin git@github.com:tickernelz/wardmote.git
@@ -275,6 +276,7 @@ jobs:
       HOLD_SECONDS: ${{ inputs.hold_seconds }}
     steps:
       - name: Check out the source
+        timeout-minutes: 10
         env:
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
@@ -291,7 +293,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
           printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
           git init --quiet "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
           git remote add origin git@github.com:tickernelz/wardmote.git
@@ -610,6 +612,7 @@ jobs:
       SLOT: ${{ matrix.slot }}
     steps:
       - name: Check out the source
+        timeout-minutes: 10
         env:
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
@@ -626,7 +629,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
           printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
           git init --quiet "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
           git remote add origin git@github.com:tickernelz/wardmote.git
@@ -802,6 +805,7 @@ jobs:
       SLOT: ${{ matrix.slot }}
     steps:
       - name: Check out the source
+        timeout-minutes: 10
         env:
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
@@ -818,7 +822,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
           printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
           git init --quiet "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
           git remote add origin git@github.com:tickernelz/wardmote.git
@@ -1002,6 +1006,7 @@ jobs:
       SLOT: ${{ matrix.slot }}
     steps:
       - name: Check out the source
+        timeout-minutes: 10
         env:
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
@@ -1018,7 +1023,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
           printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
           git init --quiet "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
           git remote add origin git@github.com:tickernelz/wardmote.git
@@ -1195,6 +1200,7 @@ jobs:
       SLOT: ${{ matrix.slot }}
     steps:
       - name: Check out the source
+        timeout-minutes: 10
         env:
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
@@ -1211,7 +1217,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
           printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
           git init --quiet "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
           git remote add origin git@github.com:tickernelz/wardmote.git
@@ -1388,6 +1394,7 @@ jobs:
       SLOT: ${{ matrix.slot }}
     steps:
       - name: Check out the source
+        timeout-minutes: 10
         env:
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
@@ -1404,7 +1411,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
           printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
           git init --quiet "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
           git remote add origin git@github.com:tickernelz/wardmote.git
@@ -1564,6 +1571,7 @@ jobs:
       HOLD_SECONDS: ${{ inputs.hold_seconds }}
     steps:
       - name: Check out the source
+        timeout-minutes: 10
         env:
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
@@ -1580,7 +1588,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
           printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
           git init --quiet "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
           git remote add origin git@github.com:tickernelz/wardmote.git
