@@ -356,6 +356,8 @@ jobs:
             --provider-pack \
             --out "$RUNNER_TEMP/native-release" | tee "$RUNNER_TEMP/native-build.txt"
           cp "$RUNNER_TEMP/native-build.txt" "$RUNNER_TEMP/native-report.txt"
+      - name: Prove the smoke script refuses the live instance
+        run: node --test scripts/native-distribution-smoke.test.mjs
       - name: Install with no Node on PATH, serve, upgrade and roll back
         run: |
           archive="$(ls "$RUNNER_TEMP"/native-release/*.tar.gz)"
@@ -666,7 +668,7 @@ jobs:
             --build-context "archive=$RUNNER_TEMP/native" \
             --tag wardmote-native:ci .
       - name: Run the container smoke
-        run: bash scripts/docker-native-smoke.sh wardmote-native:ci --report "$RUNNER_TEMP/image-report.txt"
+        run: HOST_PORT=3100 bash scripts/docker-native-smoke.sh wardmote-native:ci --report "$RUNNER_TEMP/image-report.txt"
       - name: Summarize the image
         if: ${{ !cancelled() }}
         run: |
