@@ -3126,7 +3126,7 @@ jobs:
   native-git-install:
     name: Native install from a git commit
     if: ${{ inputs.lane != 'fast' }}
-    needs: native-release
+    needs: ui-build
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -3244,6 +3244,15 @@ jobs:
           rustup toolchain install "$toolchain" --profile minimal --component rustfmt
           rustup default "$toolchain"
           rustc --version
+      - name: Download the board UI distribution
+        uses: actions/download-artifact@v7
+        with:
+          name: ui-dist
+          path: ui/dist
+      - name: Verify the board UI distribution
+        run: |
+          test -s ui/dist/index.html
+          test -s ui/dist/share.html
       - name: Restore the native Cargo cache
         uses: actions/cache/restore@v6
         with:
@@ -3256,16 +3265,22 @@ jobs:
           restore-keys: |
             rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-native-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packages/wardmote-runner/runner/Cargo.lock', 'packages/wardmote-runner/rust-toolchain.toml') }}
             rust-ci-v3-${{ runner.os }}-main-native-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packages/wardmote-runner/runner/Cargo.lock', 'packages/wardmote-runner/rust-toolchain.toml') }}
-      - name: Download the native release archive
-        uses: actions/download-artifact@v7
-        with:
-          name: native-release-x86_64-linux
-          path: ${{ runner.temp }}/native
+      - name: Build the launcher that performs the install
+        env:
+          SOURCE_SHA: ${{ inputs.sha }}
+          WARDMOTE_BUILD_COMMIT: ${{ inputs.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/launcher"
+          bash scripts/build-native-release.sh \
+            --git-sha "$SOURCE_SHA" \
+            --ui-dist ui/dist \
+            --postgres no \
+            --out "$RUNNER_TEMP/launcher"
       - name: Install this commit through --git into a clean store
         env:
           SOURCE_SHA: ${{ inputs.sha }}
         run: |
-          archive="$(ls "$RUNNER_TEMP"/native/*.tar.gz)"
+          archive="$(ls "$RUNNER_TEMP"/launcher/*.tar.gz)"
           bash scripts/native-distribution-smoke.sh git-install --archive "$archive" --source-sha "$SOURCE_SHA" --report "$RUNNER_TEMP/git-report.txt"
       - name: Summarize the git install
         if: ${{ !cancelled() }}
