@@ -18,10 +18,10 @@ on:
         type: string
         default: 49afdc82bcc8e24d413fac005e959d5ff86e2619
       kinds:
-        description: JSON array of measurements to run, each on its own runner (startup, recovery, idle, backlog, connections, api, probes, parity, census)
+        description: JSON array of measurements to run, each on its own runner (startup, recovery, idle, backlog, connections, api, throughput-1, throughput-2, probes, parity, census); api, throughput-1 and throughput-2 together give the three sweep pairs of the api-throughput gate
         required: false
         type: string
-        default: '["startup","recovery","idle","api"]'
+        default: '["startup","recovery","idle","api","throughput-1","throughput-2"]'
       ci_run:
         description: Run id of the green rust-ci run for this exact commit (its workflow, title and result are checked), whose runner and cargo reports the parity measurement reads
         required: false
@@ -550,26 +550,29 @@ jobs:
           done
           exit "$status"
       - name: Sweep the offered api rate on both sides
-        if: ${{ matrix.kind == 'api' }}
+        if: ${{ matrix.kind == 'api' || startsWith(matrix.kind, 'throughput-') }}
+        env:
+          KIND: ${{ matrix.kind }}
         run: |
+          sweep="$WORK/sweep-$KIND"
           perf-bin/wm-verify load-sweep --baseline "$BASELINE_SHA" --baseline-checkout "$BASELINE_CHECKOUT" \
             --candidate "$CANDIDATE_SHA" --candidate-tree "$CANDIDATE_TREE" --binary "$NATIVE_BINARY" \
             --start-rate "$SWEEP_START" --max-rate "$SWEEP_MAX" --hold-seconds "$HOLD_SECONDS" \
-            --work "$WORK/sweep" > "$WORK/sweep.json"
-          jq -r '(.baseline.levels[], .candidate.levels[]) | "\(.side) rate=\(.rate) phase=\(.phase) stable=\(.stable) ran_first=\(.ran_first) failures=\(.failures)/\(.requests) queued=\(.queued) first_tenth_ms=\(.first_decile_median_ms) last_tenth_ms=\(.last_decile_median_ms) worst_route_p95_ms=\(.route_p95_ms | to_entries | map(.value) | max) \(.reasons | join("; "))"' "$WORK/sweep/load-sweep.json"
-          jq '{baseline_sustainable: .baseline.sustainable_rate, candidate_sustainable: .candidate.sustainable_rate, candidate_ceiling_reached: .candidate.ceiling_reached, throughput_ratio, latency_rate, ceilings_ms: .baseline.route_p95_ceilings_ms}' "$WORK/sweep/load-sweep.json"
-      - name: Measure the api latency, peak memory, active CPU and throughput from the sweep
+            --work "$sweep" > "$WORK/sweep-$KIND.json"
+          jq -r '(.baseline.levels[], .candidate.levels[]) | "\(.side) rate=\(.rate) phase=\(.phase) stable=\(.stable) ran_first=\(.ran_first) failures=\(.failures)/\(.requests) queued=\(.queued) first_tenth_ms=\(.first_decile_median_ms) last_tenth_ms=\(.last_decile_median_ms) worst_route_p95_ms=\(.route_p95_ms | to_entries | map(.value) | max) \(.reasons | join("; "))"' "$sweep/load-sweep.json"
+          jq '{baseline_sustainable: .baseline.sustainable_rate, candidate_sustainable: .candidate.sustainable_rate, candidate_ceiling_reached: .candidate.ceiling_reached, throughput_ratio, latency_rate, ceilings_ms: .baseline.route_p95_ceilings_ms}' "$sweep/load-sweep.json"
+      - name: Measure the api latency, peak memory and active CPU from the sweep
         if: ${{ matrix.kind == 'api' }}
         run: |
           status=0
           perf-bin/wm-verify measure-run --metric core-peak-memory --metric core-active-cpu --metric api-p95-latency \
-            --metric api-throughput --profile api-mixed --sweep "$WORK/sweep/load-sweep.json" \
+            --profile api-mixed --sweep "$WORK/sweep-api/load-sweep.json" \
             --baseline "$BASELINE_SHA" --baseline-tree "$BASELINE_TREE" \
             --candidate "$CANDIDATE_SHA" --candidate-tree "$CANDIDATE_TREE" \
             --baseline-checkout "$BASELINE_CHECKOUT" --binary "$NATIVE_BINARY" \
             --work "$WORK/latency" --evidence "$EVIDENCE" --size reference \
             > "$WORK/latency.json" || status=$?
-          jq -r '.measurements[] | if .metric == "api-throughput" then "api-throughput passed=\(.throughput.passed) baseline_rate=\(.throughput.baseline_rate) candidate_rate=\(.throughput.candidate_rate) ratio=\(.throughput.ratio) candidate_ceiling_reached=\(.throughput.candidate_ceiling_reached)" else "\(.metric) passed=\(.statistics.passed) baseline_median=\(.statistics.baseline.median) candidate_median=\(.statistics.candidate.median) ratio_median=\(.statistics.ratios.median) bound_95=\(.statistics.bound_95)" end' "$WORK/latency.json" || true
+          jq -r '.measurements[] | "\(.metric) passed=\(.statistics.passed) baseline_median=\(.statistics.baseline.median) candidate_median=\(.statistics.candidate.median) ratio_median=\(.statistics.ratios.median) bound_95=\(.statistics.bound_95)"' "$WORK/latency.json" || true
           exit "$status"
       - name: Upload the measurement evidence
         if: ${{ always() }}
@@ -581,7 +584,7 @@ jobs:
             ${{ runner.temp }}/work/*.json
             ${{ runner.temp }}/work/witnesses.jsonl
             ${{ runner.temp }}/work/probes
-            ${{ runner.temp }}/work/sweep/load-sweep.json
+            ${{ runner.temp }}/work/sweep-*/load-sweep.json
             ${{ runner.temp }}/work/census
             ${{ runner.temp }}/work/registrations.json.xz
             ${{ runner.temp }}/work/registrations.sha256
@@ -638,6 +641,27 @@ jobs:
           pattern: perf-evidence-*
           merge-multiple: true
           path: ${{ runner.temp }}/downloaded
+      - name: Measure api-throughput over the paired sweeps
+        if: ${{ contains(inputs.kinds, '"api"') && contains(inputs.kinds, '"throughput-1"') && contains(inputs.kinds, '"throughput-2"') }}
+        continue-on-error: true
+        run: |
+          chmod +x perf-bin/wm-verify perf-bin/wardmote
+          echo perf-bin >> .git/info/exclude
+          evidence="$RUNNER_TEMP/downloaded/evidence"
+          test -d "$evidence"
+          git worktree add --detach "$RUNNER_TEMP/baseline" "$BASELINE_SHA"
+          status=0
+          perf-bin/wm-verify measure-run --metric api-throughput --profile api-mixed \
+            --sweep "$RUNNER_TEMP/downloaded/work/sweep-api/load-sweep.json" \
+            --sweep "$RUNNER_TEMP/downloaded/work/sweep-throughput-1/load-sweep.json" \
+            --sweep "$RUNNER_TEMP/downloaded/work/sweep-throughput-2/load-sweep.json" \
+            --baseline "$BASELINE_SHA" --baseline-tree "$(git rev-parse "$BASELINE_SHA^{tree}")" \
+            --candidate "$CANDIDATE_SHA" --candidate-tree "$(git rev-parse "$CANDIDATE_SHA^{tree}")" \
+            --baseline-checkout "$RUNNER_TEMP/baseline" --binary perf-bin/wardmote \
+            --work "$RUNNER_TEMP/throughput" --evidence "$evidence" --size reference \
+            > "$RUNNER_TEMP/throughput.json" || status=$?
+          jq -c '.measurements[] | {metric, passed: .throughput.passed, pairs: [.throughput.pairs[] | {baseline_rate, candidate_rate, ratio}], ratio_median: .throughput.statistics.ratios.median, bound_95: .throughput.statistics.bound_95}' "$RUNNER_TEMP/throughput.json" || true
+          exit "$status"
       - name: Freeze the evidence and qualify the candidate
         run: |
           chmod +x perf-bin/wm-verify
@@ -645,7 +669,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
           evidence="$RUNNER_TEMP/downloaded/evidence"
           test -d "$evidence"
-          git worktree add --detach "$RUNNER_TEMP/baseline" "$BASELINE_SHA"
+          git worktree list | grep -q "$RUNNER_TEMP/baseline" || git worktree add --detach "$RUNNER_TEMP/baseline" "$BASELINE_SHA"
           mkdir -p "$RUNNER_TEMP/verdict"
           profiles=startup-readiness,idle-footprint,backlog-burst,api-mixed,recovery-crash-matrix,stability-soak,ci-matched-cohort
           freeze=0
