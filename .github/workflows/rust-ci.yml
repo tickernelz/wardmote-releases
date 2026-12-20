@@ -719,14 +719,14 @@ jobs:
         run: |
           status=0
           report() { echo "$RUNNER_TEMP/ci-reports/standalone-$1.json"; }
-          for package in google-sheets-mcp-server kv-demo-mcp-server tailscale-https-broker; do
+          for package in google-sheets-mcp-server kv-demo-mcp-server tailscale-https-broker wardmote-provider-assets; do
             (cd "packages/$package" && pnpm exec vitest run --allowOnly=false --reporter=default --reporter=json --outputFile.json="$(report "$package")") || status=1
           done
           pnpm exec vitest run --root packages/teams-catalog --config vitest.config.ts --allowOnly=false --reporter=default --reporter=json --outputFile.json="$(report teams-catalog)" || status=1
           exit "$status"
       - name: Publish the test reports
         if: ${{ !cancelled() }}
-        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --vitest "standalone-node=$RUNNER_TEMP/ci-reports/standalone-node.json" --vitest "standalone-google-sheets-mcp-server=$RUNNER_TEMP/ci-reports/standalone-google-sheets-mcp-server.json" --vitest "standalone-kv-demo-mcp-server=$RUNNER_TEMP/ci-reports/standalone-kv-demo-mcp-server.json" --vitest "standalone-tailscale-https-broker=$RUNNER_TEMP/ci-reports/standalone-tailscale-https-broker.json" --vitest "standalone-teams-catalog=$RUNNER_TEMP/ci-reports/standalone-teams-catalog.json"
+        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --vitest "standalone-node=$RUNNER_TEMP/ci-reports/standalone-node.json" --vitest "standalone-google-sheets-mcp-server=$RUNNER_TEMP/ci-reports/standalone-google-sheets-mcp-server.json" --vitest "standalone-kv-demo-mcp-server=$RUNNER_TEMP/ci-reports/standalone-kv-demo-mcp-server.json" --vitest "standalone-tailscale-https-broker=$RUNNER_TEMP/ci-reports/standalone-tailscale-https-broker.json" --vitest "standalone-wardmote-provider-assets=$RUNNER_TEMP/ci-reports/standalone-wardmote-provider-assets.json" --vitest "standalone-teams-catalog=$RUNNER_TEMP/ci-reports/standalone-teams-catalog.json"
       - name: Upload the test reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
