@@ -18,7 +18,7 @@ on:
         type: string
         default: 49afdc82bcc8e24d413fac005e959d5ff86e2619
       kinds:
-        description: JSON array of measurements to run, each on its own runner (startup, recovery, idle, backlog, api, probes, parity, census)
+        description: JSON array of measurements to run, each on its own runner (startup, recovery, idle, backlog, connections, api, probes, parity, census)
         required: false
         type: string
         default: '["startup","recovery","idle","api"]'
@@ -533,6 +533,21 @@ jobs:
             --work "$WORK/backlog" --evidence "$EVIDENCE" --size reference \
             > "$WORK/backlog.json" || status=$?
           jq -r '.measurements[] | "\(.metric) passed=\(.statistics.passed) baseline_median=\(.statistics.baseline.median) candidate_median=\(.statistics.candidate.median) ratio_median=\(.statistics.ratios.median) bound_95=\(.statistics.bound_95)"' "$WORK/backlog.json" || true
+          exit "$status"
+      - name: Hold and serve idle connections on both sides
+        if: ${{ matrix.kind == 'connections' }}
+        run: |
+          status=0
+          perf-bin/wm-verify reference --checkout "$BASELINE_CHECKOUT" --source "$BASELINE_SHA" \
+            --out "$WORK/connections-baseline" --workload connection-hold --size reference \
+            > "$WORK/connections-baseline.json" || status=$?
+          perf-bin/wm-verify native-reference --baseline "$BASELINE_SHA" --baseline-checkout "$BASELINE_CHECKOUT" \
+            --candidate "$CANDIDATE_SHA" --candidate-tree "$CANDIDATE_TREE" --binary "$NATIVE_BINARY" \
+            --out "$WORK/connections-native" --workload connection-hold --size reference \
+            > "$WORK/connections-native.json" || status=$?
+          for side in baseline native; do
+            jq -c --arg side "$side" '{side: $side, passed, connections: (.connections | {requested, connected, served, failed, closed_while_idle, failures, idle_us, connect_us, serve_us, latency_us, pss_kib})}' "$WORK/connections-$side.json" || true
+          done
           exit "$status"
       - name: Sweep the offered api rate on both sides
         if: ${{ matrix.kind == 'api' }}
