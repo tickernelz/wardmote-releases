@@ -496,6 +496,7 @@ jobs:
           reports="$RUNNER_TEMP/ci-reports"
           ls "$reports"
           runner=()
+          if [ -f "$reports/native-multiuser.json" ]; then runner+=(--runner-report "$reports/native-multiuser.json"); fi
           for file in "$reports"/ui-vitest-*.json "$reports"/e2e-*.json "$reports"/mobile-shell.json "$reports"/contrast-gate.json "$reports"/package-vitest.json "$reports"/standalone-*.json; do
             if [ -f "$file" ]; then runner+=(--runner-report "$file"); fi
           done
@@ -581,6 +582,7 @@ jobs:
       actions: read
     strategy:
       fail-fast: false
+      max-parallel: 12
       matrix:
         slot:
           - 0
@@ -765,6 +767,7 @@ jobs:
             ${{ runner.temp }}/round/slot-*.json
             ${{ runner.temp }}/round/*/*/observations.json
             ${{ runner.temp }}/round/*/*/report.json
+            ${{ runner.temp }}/round/*/*/rejection.json
           if-no-files-found: ignore
           retention-days: 14
   round2:
@@ -964,6 +967,7 @@ jobs:
             ${{ runner.temp }}/round/slot-*.json
             ${{ runner.temp }}/round/*/*/observations.json
             ${{ runner.temp }}/round/*/*/report.json
+            ${{ runner.temp }}/round/*/*/rejection.json
           if-no-files-found: ignore
           retention-days: 14
   round3:
@@ -979,6 +983,7 @@ jobs:
       actions: read
     strategy:
       fail-fast: false
+      max-parallel: 12
       matrix:
         slot:
           - 0
@@ -1165,6 +1170,7 @@ jobs:
             ${{ runner.temp }}/round/slot-*.json
             ${{ runner.temp }}/round/*/*/observations.json
             ${{ runner.temp }}/round/*/*/report.json
+            ${{ runner.temp }}/round/*/*/rejection.json
           if-no-files-found: ignore
           retention-days: 14
   round4:
@@ -1359,6 +1365,7 @@ jobs:
             ${{ runner.temp }}/round/slot-*.json
             ${{ runner.temp }}/round/*/*/observations.json
             ${{ runner.temp }}/round/*/*/report.json
+            ${{ runner.temp }}/round/*/*/rejection.json
           if-no-files-found: ignore
           retention-days: 14
   round5:
@@ -1553,6 +1560,7 @@ jobs:
             ${{ runner.temp }}/round/slot-*.json
             ${{ runner.temp }}/round/*/*/observations.json
             ${{ runner.temp }}/round/*/*/report.json
+            ${{ runner.temp }}/round/*/*/rejection.json
           if-no-files-found: ignore
           retention-days: 14
   verdict:
@@ -1650,6 +1658,10 @@ jobs:
           ls "$RUNNER_TEMP/pool/rejected" 2>/dev/null || echo none
           jq -c 'select((.rejected_pairs | length) > 0) | {slot, rejected_pairs}' "$RUNNER_TEMP"/pool/slot-*.json 2>/dev/null || true
           cp -r "$RUNNER_TEMP/pool/trials/." "$RUNNER_TEMP/latency/paired-trials/"
+          mkdir -p "$RUNNER_TEMP/latency/rejected-trials"
+          if [ -d "$RUNNER_TEMP/pool/rejected" ]; then
+            cp -r "$RUNNER_TEMP/pool/rejected/." "$RUNNER_TEMP/latency/rejected-trials/"
+          fi
           perf-bin/wm-verify measure-run --metric core-peak-memory --metric core-active-cpu --metric api-p95-latency \
             --profile api-mixed --sweep "$RUNNER_TEMP/assembled/api/load-sweep.json" \
             --baseline "$BASELINE_SHA" --baseline-tree "$baseline_tree" \

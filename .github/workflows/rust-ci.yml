@@ -580,9 +580,12 @@ jobs:
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Build the workspace packages the package tests use
+        run: pnpm --filter @tickernelz/wardmote-plugin-sdk ensure-build-deps
       - name: Run the package Vitest projects
         run: |
           pnpm exec vitest run --project scripts --project @tickernelz/wardmote-shared --project @tickernelz/wardmote-adapter-utils \
+            --project @tickernelz/wardmote-plugin-sdk \
             --exclude '**/dist/**' --allowOnly=false \
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/ci-reports/vitest.json"
       - name: Publish the test reports
@@ -710,7 +713,7 @@ jobs:
       - name: Run the standalone Node suites
         run: |
           mkdir -p "$RUNNER_TEMP/ci-reports"
-          mapfile -t files < <(git ls-files -- 'apps/local-browser/*.test.mjs' 'scripts/*.test.mjs' 'scripts/*.test.js' '.github/scripts/tests/*.test.mjs' '.agents/skills/*.test.mjs' 'tests/e2e/*.test.mjs' 'tests/e2e/*.test.mts' 'packages/wardmote-runner/test-support/*.test.mjs')
+          mapfile -t files < <(git ls-files -- 'apps/local-browser/*.test.mjs' 'scripts/*.test.mjs' 'scripts/*.test.js' '.github/scripts/tests/*.test.mjs' '.agents/skills/*.test.mjs' 'tests/e2e/*.test.mjs' 'tests/e2e/*.test.mts' 'packages/wardmote-runner/test-support/*.test.mjs' 'packages/wardmote-runner/scripts/candidate-provider-pack.test.mjs' 'packages/wardmote-runner/scripts/aws-agentcore-provisioning.test.mjs' 'packages/wardmote-runner/test/acpx-codex-package-contract.test.mjs')
           echo "node files=${#files[@]}"
           test "${#files[@]}" -gt 0
           node --test --test-reporter=./.github/scripts/node-test-report.mjs --test-reporter-destination="$RUNNER_TEMP/ci-reports/standalone-node.json" "${files[@]}"
@@ -724,9 +727,22 @@ jobs:
           done
           pnpm exec vitest run --root packages/teams-catalog --config vitest.config.ts --allowOnly=false --reporter=default --reporter=json --outputFile.json="$(report teams-catalog)" || status=1
           exit "$status"
+      - name: Run the plugin and adapter UI Vitest suites
+        if: ${{ !cancelled() }}
+        run: |
+          pnpm --filter @tickernelz/wardmote-plugin-sdk ensure-build-deps
+          for package in createos kubernetes; do
+            (cd "packages/plugins/sandbox-providers/$package" && pnpm install --ignore-workspace --lockfile=false --ignore-scripts --config.strict-dep-builds=false)
+          done
+          node scripts/link-plugin-dev-sdk.mjs
+          mapfile -t files < <(git ls-files -- 'packages/plugins/**/*.test.ts' 'packages/plugins/**/*.spec.ts' 'packages/adapters/*/src/ui/*.test.ts' ':!packages/plugins/plugin-llm-wiki/**')
+          echo "plugin files=${#files[@]}"
+          test "${#files[@]}" -gt 0
+          pnpm exec vitest run "${files[@]}" --allowOnly=false \
+            --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/ci-reports/standalone-plugins.json"
       - name: Publish the test reports
         if: ${{ !cancelled() }}
-        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --vitest "standalone-node=$RUNNER_TEMP/ci-reports/standalone-node.json" --vitest "standalone-google-sheets-mcp-server=$RUNNER_TEMP/ci-reports/standalone-google-sheets-mcp-server.json" --vitest "standalone-kv-demo-mcp-server=$RUNNER_TEMP/ci-reports/standalone-kv-demo-mcp-server.json" --vitest "standalone-tailscale-https-broker=$RUNNER_TEMP/ci-reports/standalone-tailscale-https-broker.json" --vitest "standalone-wardmote-provider-assets=$RUNNER_TEMP/ci-reports/standalone-wardmote-provider-assets.json" --vitest "standalone-teams-catalog=$RUNNER_TEMP/ci-reports/standalone-teams-catalog.json"
+        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --vitest "standalone-node=$RUNNER_TEMP/ci-reports/standalone-node.json" --vitest "standalone-google-sheets-mcp-server=$RUNNER_TEMP/ci-reports/standalone-google-sheets-mcp-server.json" --vitest "standalone-kv-demo-mcp-server=$RUNNER_TEMP/ci-reports/standalone-kv-demo-mcp-server.json" --vitest "standalone-tailscale-https-broker=$RUNNER_TEMP/ci-reports/standalone-tailscale-https-broker.json" --vitest "standalone-wardmote-provider-assets=$RUNNER_TEMP/ci-reports/standalone-wardmote-provider-assets.json" --vitest "standalone-teams-catalog=$RUNNER_TEMP/ci-reports/standalone-teams-catalog.json" --vitest "standalone-plugins=$RUNNER_TEMP/ci-reports/standalone-plugins.json"
       - name: Upload the test reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
@@ -873,14 +889,185 @@ jobs:
           suite html-preview tests/html-preview/playwright.config.ts
           suite perf-task-chat tests/perf/task-chat/playwright.config.ts
           exit "$status"
+      - name: Run the UI bootstrap Playwright suite
+        if: ${{ !cancelled() }}
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/ci-reports/ui-bootstrap.json
+          PLAYWRIGHT_HTML_OUTPUT_DIR: ${{ github.workspace }}/test-results/ui-bootstrap-report
+          PLAYWRIGHT_HTML_OPEN: never
+        run: |
+          mkdir -p "$RUNNER_TEMP/ci-reports"
+          started=$(date +%s)
+          status=0
+          pnpm test:e2e:ui-bootstrap --reporter=list,json,html || status=$?
+          echo "ui-bootstrap duration=$(( $(date +%s) - started ))s" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
       - name: Publish the test reports
         if: ${{ !cancelled() }}
-        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --playwright "fireflies-pr=$RUNNER_TEMP/ci-reports/fireflies-pr.json" --playwright "in-feed-connections=$RUNNER_TEMP/ci-reports/in-feed-connections.json" --playwright "imessage-photon=$RUNNER_TEMP/ci-reports/imessage-photon.json" --playwright "remote-mcp-connections=$RUNNER_TEMP/ci-reports/remote-mcp-connections.json" --playwright "viewport-and-badges=$RUNNER_TEMP/ci-reports/viewport-and-badges.json" --playwright "ai-connections-review=$RUNNER_TEMP/ci-reports/ai-connections-review.json" --playwright "html-preview=$RUNNER_TEMP/ci-reports/html-preview.json" --playwright "perf-task-chat=$RUNNER_TEMP/ci-reports/perf-task-chat.json"
+        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --playwright "fireflies-pr=$RUNNER_TEMP/ci-reports/fireflies-pr.json" --playwright "in-feed-connections=$RUNNER_TEMP/ci-reports/in-feed-connections.json" --playwright "imessage-photon=$RUNNER_TEMP/ci-reports/imessage-photon.json" --playwright "remote-mcp-connections=$RUNNER_TEMP/ci-reports/remote-mcp-connections.json" --playwright "viewport-and-badges=$RUNNER_TEMP/ci-reports/viewport-and-badges.json" --playwright "ai-connections-review=$RUNNER_TEMP/ci-reports/ai-connections-review.json" --playwright "html-preview=$RUNNER_TEMP/ci-reports/html-preview.json" --playwright "perf-task-chat=$RUNNER_TEMP/ci-reports/perf-task-chat.json" --playwright "ui-bootstrap=$RUNNER_TEMP/ci-reports/ui-bootstrap.json"
       - name: Upload the test reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-storybook-browser-tests
+          path: ${{ runner.temp }}/test-reports/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload the UI bootstrap Playwright report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report-ui-bootstrap
+          path: test-results/ui-bootstrap*/
+          if-no-files-found: error
+          retention-days: 14
+  native-multiuser:
+    name: Native authenticated multi-user journeys
+    needs: build
+    if: ${{ inputs.lane != 'fast' && (inputs.ui != 'skip' || inputs.ref == 'rust') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the source
+        timeout-minutes: 10
+        env:
+          SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          SOURCE_SHA: ${{ inputs.sha }}
+          SOURCE_FETCH_DEPTH: "1"
+          SOURCE_FETCH_TAGS: "false"
+        run: |
+          if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
+            echo "the sha input must be a full 40-character commit sha"
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/source-deploy-key"
+          known_hosts="$RUNNER_TEMP/source-known-hosts"
+          trap 'rm -f "$key"' EXIT
+          printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
+          printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+          git init --quiet "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git remote add origin git@github.com:tickernelz/wardmote.git
+          if [ "$SOURCE_FETCH_DEPTH" = 0 ]; then
+            git fetch --quiet --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+          else
+            tags=--no-tags
+            [ "$SOURCE_FETCH_TAGS" = true ] && tags=--tags
+            git fetch --quiet "$tags" --depth="$SOURCE_FETCH_DEPTH" origin "$SOURCE_SHA"
+          fi
+          git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
+          git checkout --quiet --detach "$SOURCE_SHA"
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        env:
+          NPM_CONFIG_AUDIT: "false"
+          NPM_CONFIG_FUND: "false"
+          NPM_CONFIG_UPDATE_NOTIFIER: "false"
+        with:
+          version: 11.29.1
+          run_install: false
+      - name: Locate pnpm store
+        id: store
+        shell: bash
+        run: |
+          echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+          echo "arch=$(node -p 'process.arch')" >> "$GITHUB_OUTPUT"
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            node_modules
+            */node_modules
+            packages/*/node_modules
+            packages/*/*/node_modules
+            packages/plugins/*/*/node_modules
+          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
+      - name: Restore pnpm store
+        id: pnpm-store
+        if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.store.outputs.path }}
+          key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-
+      - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          if ! pnpm install --frozen-lockfile; then
+            echo '::notice title=Lockfile::checked-in lockfile is stale for this tree; resolving it inline'
+            pnpm install --resolution-only --ignore-scripts --no-frozen-lockfile
+            pnpm install --frozen-lockfile
+          fi
+      - name: Run the root postinstall over the restored node_modules
+        if: steps.modules.outputs.cache-hit == 'true'
+        shell: bash
+        run: pnpm run --if-present postinstall
+      - name: Save node_modules
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            node_modules
+            */node_modules
+            packages/*/node_modules
+            packages/*/*/node_modules
+            packages/plugins/*/*/node_modules
+          key: ${{ steps.modules.outputs.cache-primary-key }}
+      - name: Prune the pnpm store to this lockfile
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: pnpm store prune
+      - name: Save pnpm store
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.store.outputs.path }}
+          key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: server-bins
+          path: target/debug
+      - name: Prepare the native server and browser
+        run: |
+          chmod +x target/debug/wardmote
+          pg_bin="$(pg_config --bindir)"
+          test -x "$pg_bin/initdb"
+          echo "$pg_bin" >> "$GITHUB_PATH"
+          pnpm exec playwright install --with-deps chromium
+      - name: Run the authenticated journeys that are not known failures
+        run: NATIVE_MULTIUSER_KNOWN_FAILURES="$(node .github/scripts/playwright-known-failures.mjs native-multiuser)" bash scripts/native-multiuser-e2e.sh
+      - name: Prove that a journey outside the known failures keeps the job red
+        run: |
+          control="$RUNNER_TEMP/known-failure-control"
+          mkdir -p "$control"
+          if RUNNER_TEMP="$control" NATIVE_MULTIUSER_KNOWN_FAILURES= bash scripts/native-multiuser-e2e.sh; then
+            echo "the journeys passed without the known-failure list; remove its stale entries" >&2
+            exit 1
+          fi
+          jq -e --slurpfile list .github/playwright-known-failures.json '
+            ($list[0]["native-multiuser"] | map(.title)) as $listed |
+            [.. | objects | .specs? // [] | .[] | select(.file == "multi-user-authenticated.spec.ts")] as $specs |
+            [$specs[] | select(any(.tests[]; .status != "expected")) | .title] as $failed |
+            ($failed | length) == ($listed | length) and
+            all($failed[]; . as $title | any($listed[]; endswith($title)))
+          ' "$control/ci-reports/native-multiuser.json"
+      - name: Publish the test reports
+        if: ${{ !cancelled() }}
+        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --playwright "native-multiuser=$RUNNER_TEMP/ci-reports/native-multiuser.json"
+      - name: Upload the test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-native-multiuser
           path: ${{ runner.temp }}/test-reports/
           if-no-files-found: error
           retention-days: 14
@@ -1044,6 +1231,24 @@ jobs:
           echo "shard ${{ matrix.shard_index }} specs: $specs"
           # shellcheck disable=SC2086
           pnpm run test:e2e $specs
+      - name: Run the connection review restart journey
+        if: ${{ !cancelled() }}
+        env:
+          WARDMOTE_E2E_SKIP_LLM: "true"
+          WARDMOTE_PLAYWRIGHT_CHANNEL: chrome
+        run: |
+          specs="$(node ./scripts/e2e-shard.mjs --shard-index ${{ matrix.shard_index }} --shard-count 10)"
+          case " $specs " in
+            *" tests/e2e/connection-reviews.spec.ts "*) ;;
+            *) echo "connection-reviews.spec.ts is not on this shard"; exit 0 ;;
+          esac
+          restart_report="$RUNNER_TEMP/ci-reports/restart.json"
+          status=0
+          WARDMOTE_PLAYWRIGHT_JSON_REPORT="$restart_report" PLAYWRIGHT_HTML_REPORT="$RUNNER_TEMP/restart-html-report" \
+            pnpm exec playwright test --config tests/e2e/connection-reviews.config.ts \
+            --grep 'connection review: restart,' --output "$RUNNER_TEMP/restart-results" || status=$?
+          node .github/scripts/merge-playwright-reports.mjs "$RUNNER_TEMP/ci-reports/playwright.json" "$restart_report"
+          exit "$status"
       - name: Publish the test reports
         if: ${{ !cancelled() }}
         run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --playwright "e2e-${{ matrix.shard_index }}=$RUNNER_TEMP/ci-reports/playwright.json"
@@ -1071,6 +1276,158 @@ jobs:
           path: |
             tests/e2e/playwright-report/
             tests/e2e/test-results/
+          retention-days: 7
+  ai-connections-app:
+    name: AI connections app journeys
+    if: ${{ inputs.lane != 'fast' && (inputs.ui != 'skip' || inputs.ref == 'rust') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out the source
+        timeout-minutes: 10
+        env:
+          SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          SOURCE_SHA: ${{ inputs.sha }}
+          SOURCE_FETCH_DEPTH: "1"
+          SOURCE_FETCH_TAGS: "false"
+        run: |
+          if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
+            echo "the sha input must be a full 40-character commit sha"
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/source-deploy-key"
+          known_hosts="$RUNNER_TEMP/source-known-hosts"
+          trap 'rm -f "$key"' EXIT
+          printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
+          printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+          git init --quiet "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git remote add origin git@github.com:tickernelz/wardmote.git
+          if [ "$SOURCE_FETCH_DEPTH" = 0 ]; then
+            git fetch --quiet --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+          else
+            tags=--no-tags
+            [ "$SOURCE_FETCH_TAGS" = true ] && tags=--tags
+            git fetch --quiet "$tags" --depth="$SOURCE_FETCH_DEPTH" origin "$SOURCE_SHA"
+          fi
+          git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
+          git checkout --quiet --detach "$SOURCE_SHA"
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        env:
+          NPM_CONFIG_AUDIT: "false"
+          NPM_CONFIG_FUND: "false"
+          NPM_CONFIG_UPDATE_NOTIFIER: "false"
+        with:
+          version: 11.29.1
+          run_install: false
+      - name: Locate pnpm store
+        id: store
+        shell: bash
+        run: |
+          echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+          echo "arch=$(node -p 'process.arch')" >> "$GITHUB_OUTPUT"
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            node_modules
+            */node_modules
+            packages/*/node_modules
+            packages/*/*/node_modules
+            packages/plugins/*/*/node_modules
+          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
+      - name: Restore pnpm store
+        id: pnpm-store
+        if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.store.outputs.path }}
+          key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-
+      - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          if ! pnpm install --frozen-lockfile; then
+            echo '::notice title=Lockfile::checked-in lockfile is stale for this tree; resolving it inline'
+            pnpm install --resolution-only --ignore-scripts --no-frozen-lockfile
+            pnpm install --frozen-lockfile
+          fi
+      - name: Run the root postinstall over the restored node_modules
+        if: steps.modules.outputs.cache-hit == 'true'
+        shell: bash
+        run: pnpm run --if-present postinstall
+      - name: Save node_modules
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            node_modules
+            */node_modules
+            packages/*/node_modules
+            packages/*/*/node_modules
+            packages/plugins/*/*/node_modules
+          key: ${{ steps.modules.outputs.cache-primary-key }}
+      - name: Prune the pnpm store to this lockfile
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: pnpm store prune
+      - name: Save pnpm store
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.store.outputs.path }}
+          key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Verify runner Chrome
+        run: google-chrome --version
+      - name: Generate Wardmote config
+        run: |
+          mkdir -p ~/.wardmote/instances/default
+          cat > ~/.wardmote/instances/default/config.json << 'CONF'
+          {
+            "$meta": { "version": 1, "updatedAt": "2026-01-01T00:00:00.000Z", "source": "onboard" },
+            "database": { "mode": "embedded-postgres" },
+            "logging": { "mode": "file" },
+            "server": { "deploymentMode": "local_trusted", "host": "127.0.0.1", "port": 3100 },
+            "auth": { "baseUrlMode": "auto" },
+            "storage": { "provider": "local_disk" },
+            "secrets": { "provider": "local_encrypted", "strictMode": false }
+          }
+          CONF
+      - name: Run the AI connections app journeys on a seeded company
+        env:
+          WARDMOTE_E2E_SKIP_LLM: "true"
+          WARDMOTE_PLAYWRIGHT_CHANNEL: chrome
+          WARDMOTE_PLAYWRIGHT_JSON_REPORT: ${{ runner.temp }}/ci-reports/ai-connections-app.json
+        run: pnpm exec playwright test --config tests/ai-connections-app/playwright.ci.config.ts
+      - name: Publish the test reports
+        if: ${{ !cancelled() }}
+        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --playwright "ai-connections-app=$RUNNER_TEMP/ci-reports/ai-connections-app.json"
+      - name: Upload the test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-ai-connections-app
+          path: ${{ runner.temp }}/test-reports/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload Playwright report
+        uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-report-ai-connections-app
+          path: |
+            tests/ai-connections-app/playwright-report/
+            tests/ai-connections-app/test-results/
           retention-days: 7
   browser-gates:
     name: Mobile shell (WebKit) and contrast gate (rendered colours)
@@ -1443,6 +1800,15 @@ jobs:
             jq '{unmapped, invalid, stale}' "$RUNNER_TEMP/main-delta.json"
             exit 1
           fi
+      - name: Classify the server test files for witness mapping
+        if: always()
+        run: |
+          if ! target/debug/wm-verify witness-classify --source . --rust . --out "$RUNNER_TEMP/witness-classes.json" > "$RUNNER_TEMP/witness-classify.json"; then
+            echo "witness-classify did not finish; the manifest is not published"
+            exit 0
+          fi
+          jq '.summary' "$RUNNER_TEMP/witness-classes.json"
+          jq -c '.modules_without_a_same_named_rust_module[:30][]' "$RUNNER_TEMP/witness-classes.json"
       - name: Cancel the run after the main delta ledger check failed
         if: ${{ failure() && steps.main-delta.outcome == 'failure' }}
         env:
@@ -1459,6 +1825,7 @@ jobs:
           path: |
             ${{ runner.temp }}/main-delta.json
             ${{ runner.temp }}/ts-retirement.json
+            ${{ runner.temp }}/witness-classes.json
           if-no-files-found: ignore
           retention-days: 14
       - name: Install PostgreSQL server binaries
@@ -3363,6 +3730,94 @@ jobs:
             --tag wardmote-native:ci .
       - name: Run the container smoke
         run: HOST_PORT=3100 bash scripts/docker-native-smoke.sh wardmote-native:ci --report "$RUNNER_TEMP/image-report.txt"
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        env:
+          NPM_CONFIG_AUDIT: "false"
+          NPM_CONFIG_FUND: "false"
+          NPM_CONFIG_UPDATE_NOTIFIER: "false"
+        with:
+          version: 11.29.1
+          run_install: false
+      - name: Locate pnpm store
+        id: store
+        shell: bash
+        run: |
+          echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+          echo "arch=$(node -p 'process.arch')" >> "$GITHUB_OUTPUT"
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            node_modules
+            */node_modules
+            packages/*/node_modules
+            packages/*/*/node_modules
+            packages/plugins/*/*/node_modules
+          key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
+      - name: Restore pnpm store
+        id: pnpm-store
+        if: steps.modules.outputs.cache-hit != 'true' || 'false' == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.store.outputs.path }}
+          key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-
+      - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          if ! pnpm install --frozen-lockfile; then
+            echo '::notice title=Lockfile::checked-in lockfile is stale for this tree; resolving it inline'
+            pnpm install --resolution-only --ignore-scripts --no-frozen-lockfile
+            pnpm install --frozen-lockfile
+          fi
+      - name: Run the root postinstall over the restored node_modules
+        if: steps.modules.outputs.cache-hit == 'true'
+        shell: bash
+        run: pnpm run --if-present postinstall
+      - name: Save node_modules
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            node_modules
+            */node_modules
+            packages/*/node_modules
+            packages/*/*/node_modules
+            packages/plugins/*/*/node_modules
+          key: ${{ steps.modules.outputs.cache-primary-key }}
+      - name: Prune the pnpm store to this lockfile
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: pnpm store prune
+      - name: Save pnpm store
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.store.outputs.path }}
+          key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Install the browser
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Run the authenticated onboarding smoke against the image
+        run: HOST_PORT=3100 bash scripts/docker-native-onboarding-e2e.sh wardmote-native:ci "$RUNNER_TEMP/ci-reports/docker-onboarding.json"
+      - name: Publish the test reports
+        if: ${{ !cancelled() }}
+        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --playwright "docker-onboarding=$RUNNER_TEMP/ci-reports/docker-onboarding.json"
+      - name: Upload the test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-docker-onboarding
+          path: ${{ runner.temp }}/test-reports/
+          if-no-files-found: error
+          retention-days: 14
       - name: Summarize the image
         if: ${{ !cancelled() }}
         run: |
