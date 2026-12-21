@@ -297,6 +297,10 @@ jobs:
         run: pnpm check:module-boundaries
         env:
           CI_SEALED_STEP: Validate feature module boundaries
+      - name: Reject OMP bridge dependencies in non-OMP adapters and adapter-utils
+        run: pnpm check:no-omp-adapter-deps
+        env:
+          CI_SEALED_STEP: Reject OMP bridge dependencies in non-OMP adapters and adapter-utils
       - name: Validate generated MCP tool definitions
         run: pnpm check:mcp-tools
         env:
@@ -315,6 +319,7 @@ jobs:
           node --test ./scripts/check-no-coauthor-trailer.test.mjs
           node --test ./scripts/check-legacy-name.test.mjs
           node --test ./scripts/check-module-boundaries.test.mjs
+          node --test ./scripts/check-no-omp-adapter-deps.test.mjs
           node --test ./scripts/__tests__/run-vitest-stable-shard.test.mjs
           node --test ./scripts/__tests__/e2e-shard.test.mjs
           node --test ./scripts/__tests__/ci-timing-report.test.mjs
