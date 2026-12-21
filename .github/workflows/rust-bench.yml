@@ -25,6 +25,11 @@ on:
         required: false
         type: string
         default: ""
+      baseline:
+        description: Optional full baseline SHA for paired batch preview or runner ACP benchmarks
+        required: false
+        type: string
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -44,6 +49,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Check out the source
+        if: ${{ !inputs.baseline }}
         timeout-minutes: 10
         env:
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
@@ -74,6 +80,66 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
+      - name: Check out the source
+        if: ${{ inputs.baseline }}
+        timeout-minutes: 10
+        env:
+          SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          SOURCE_SHA: ${{ inputs.sha }}
+          SOURCE_FETCH_DEPTH: "0"
+          SOURCE_FETCH_TAGS: "false"
+        run: |
+          if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
+            echo "the sha input must be a full 40-character commit sha"
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/source-deploy-key"
+          known_hosts="$RUNNER_TEMP/source-known-hosts"
+          trap 'rm -f "$key"' EXIT
+          printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
+          printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+          git init --quiet "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git remote add origin git@github.com:tickernelz/wardmote.git
+          if [ "$SOURCE_FETCH_DEPTH" = 0 ]; then
+            git fetch --quiet --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+          else
+            tags=--no-tags
+            [ "$SOURCE_FETCH_TAGS" = true ] && tags=--tags
+            git fetch --quiet "$tags" --depth="$SOURCE_FETCH_DEPTH" origin "$SOURCE_SHA"
+          fi
+          git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
+          git checkout --quiet --detach "$SOURCE_SHA"
+      - name: Prepare both benchmark sources before running either
+        if: ${{ inputs.baseline }}
+        env:
+          BASELINE: ${{ inputs.baseline }}
+          REVISION: ${{ inputs.sha }}
+          PACKAGE: ${{ inputs.package }}
+          TARGET: ${{ inputs.target }}
+          FILTER: ${{ inputs.filter }}
+        run: |
+          [[ "$BASELINE" =~ ^[0-9a-f]{40}$ && "$BASELINE" != "$REVISION" ]]
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          git worktree add --detach "$RUNNER_TEMP/baseline" "$BASELINE"
+          test "$(git -C "$RUNNER_TEMP/baseline" rev-parse HEAD)" = "$BASELINE"
+          case "$PACKAGE/$TARGET/$FILTER" in
+            wm-edge/privileged_batch_queries/benchmark_batch_preview_adds_only_target_reads)
+              probes=(crates/wm-edge/tests/privileged_batch_queries.rs) ;;
+            wardmote-runner-core/lib/benchmark_acp)
+              probes=(packages/wardmote-runner/runner/crates/runner-core/src/acpx_runtime/{dispatch,load}_bench.rs) ;;
+            *) exit 1 ;;
+          esac
+          for probe in "${probes[@]}"; do
+            test -f "$probe" && test ! -L "$probe" || exit 1
+            test -f "$RUNNER_TEMP/baseline/$probe" && test ! -L "$RUNNER_TEMP/baseline/$probe" || exit 1
+            cmp "$probe" "$RUNNER_TEMP/baseline/$probe"
+            sha256sum "$probe"
+          done
+          cmp rust-toolchain.toml "$RUNNER_TEMP/baseline/rust-toolchain.toml"
+          echo "baseline=$BASELINE revision=$REVISION"
       - name: Set up the pinned Rust toolchain
         run: |
           toolchain="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)"
@@ -82,6 +148,7 @@ jobs:
           rustup default "$toolchain"
           rustup show active-toolchain
       - name: Run the benchmarks one at a time
+        if: ${{ !inputs.baseline }}
         env:
           BENCH_PACKAGE: ${{ inputs.package }}
           BENCH_TARGET: ${{ inputs.target }}
@@ -97,3 +164,87 @@ jobs:
           export WARDMOTE_UI_DIST="$board"
           nproc
           cargo test --release --locked -p "$BENCH_PACKAGE" --test "$BENCH_TARGET" -- --ignored --nocapture --test-threads=1 ${BENCH_FILTER:+"$BENCH_FILTER"}
+      - name: Measure the batch preview query guard on the same runner
+        if: ${{ inputs.baseline && inputs.package == 'wm-edge' }}
+        run: |
+          export WARDMOTE_UI_DIST="$RUNNER_TEMP/board"
+          mkdir -p "$WARDMOTE_UI_DIST/assets"
+          printf '<!doctype html><script type="module" src="/assets/index.js"></script>\n' >"$WARDMOTE_UI_DIST/index.html"
+          printf 'export {};\n' >"$WARDMOTE_UI_DIST/assets/index.js"
+          for side in baseline revision; do
+            source="$GITHUB_WORKSPACE"
+            if [ "$side" = baseline ]; then source="$RUNNER_TEMP/baseline"; fi
+            echo "Measuring $side at $(git -C "$source" rev-parse HEAD)"
+            log="$RUNNER_TEMP/$side.log"
+            status=0
+            (cd "$source" && cargo test --release --locked --color never -p wm-edge --test privileged_batch_queries -- \
+              --ignored --exact benchmark_batch_preview_adds_only_target_reads --nocapture --test-threads=1) >"$log" 2>&1 || status=$?
+            grep -E 'PERF |panicked at|assertion |^Error:|^error:|test result:' "$log"
+            python3 -I - "$side" "$status" "$log" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          side, status, path = sys.argv[1:]
+          text = Path(path).read_text()
+          rows = re.findall(r"PERF preview targets=(\d+) queries=(\d+) overhead=(\d+) p50_us=(\d+) samples=\[([0-9, ]+)\]", text)
+          if text.count("PERF preview") != 2 or [row[0] for row in rows] != ["1", "16"]:
+              sys.exit("Missing or duplicate preview measurements")
+          for width, queries, overhead, _, samples in rows:
+              counts = sorted(map(int, samples.split(",")))
+              if len(counts) != 7 or min(counts) <= int(width) or counts[3] != int(queries) or int(queries) - int(width) != int(overhead):
+                  sys.exit("Invalid query counts")
+          metrics = re.findall(r"PERF exec_time=\d+\.\d+ VmHWM:\s+[1-9]\d* kB model name\s*:\s*(?!unavailable)\S[^\n]*", text)
+          if len(metrics) != 1 or text.count("PERF exec_time=") != 1 or text.index(metrics[0]) < text.index("PERF preview targets=16 "):
+              sys.exit("Missing duration, peak memory or CPU model")
+          small, large = (int(row[2]) for row in rows)
+          errors = re.findall(r"^(?:Error:|error[:\[]).*", text, re.M)
+          if side == "baseline":
+              assertion = f"assertion `left == right` failed: authorization queries grew with batch size\n  left: {large}\n right: {small}"
+              expected_errors = [
+                  "Error: batch preview query guard failed: exit status: 101",
+                  "error: test failed, to rerun pass `-p wm-edge --test privileged_batch_queries`",
+              ]
+              if not (status == "101" and large > small and text.count("panicked at") == 1
+                      and "test batch_preview_adds_only_target_reads ... FAILED" in text
+                      and text.count(assertion) == 1 and text.index(assertion) > text.index(metrics[0])
+                      and text.count("test result: FAILED. 0 passed; 1 failed;") == 2
+                      and errors == expected_errors):
+                  sys.exit("Expected only the baseline query growth assertion")
+          elif status != "0" or errors or "panicked at" in text or large != small or text.count("test result: ok. 1 passed; 0 failed;") != 2:
+              sys.exit("Revision failed the batch preview query guard")
+          PY
+          done
+      - name: Measure ACP dispatch and record loading on the same runner
+        if: ${{ inputs.baseline && inputs.package == 'wardmote-runner-core' }}
+        run: |
+          grep -m1 '^model name' /proc/cpuinfo
+          manifest=packages/wardmote-runner/runner/Cargo.toml
+          for side in baseline revision; do
+            source="$GITHUB_WORKSPACE"
+            if [ "$side" = baseline ]; then source="$RUNNER_TEMP/baseline"; fi
+            cd "$source"
+            echo "Measuring $side at $(git rev-parse HEAD)"
+            binary=$(cargo test --manifest-path "$manifest" --locked --release -p wardmote-runner-core --lib \
+              --no-run --message-format=json-render-diagnostics |
+              jq -ser '[.[] | select(.reason == "compiler-artifact" and .profile.test and .executable != null) | .executable] | select(length == 1) | .[0]')
+            test -x "$binary"
+            cd packages/wardmote-runner/runner/crates/runner-core
+            for operation in dispatch load; do
+              name=$("$binary" --ignored --list | sed -n "s/^\\(.*::benchmark_acp_$operation\\): test$/\\1/p")
+              [[ "$name" =~ ^[a-zA-Z0-9_:]+$ ]]
+              log="$RUNNER_TEMP/$side-$operation.log"
+              (
+                ulimit -v 4194304
+                timeout 120s /usr/bin/time -f "$side $operation wall_s=%e peak_kib=%M timeout_s=120 virtual_limit_kib=4194304" \
+                  "$binary" --ignored --exact "$name" --nocapture --test-threads=1
+              ) 2>&1 | tee "$log"
+              grep -Fq 'test result: ok. 1 passed; 0 failed;' "$log"
+              grep -Eo "PERF acp_$operation input=[^ ]+ iterations=[1-9][0-9]* elapsed_us=[1-9][0-9]*$" "$log" |
+                cut -d' ' -f1-4 > "$log.input"
+              test "$(wc -l < "$log.input")" -eq 1
+              if [ "$side" = revision ]; then
+                cmp "$RUNNER_TEMP/baseline-$operation.log.input" "$log.input"
+              fi
+            done
+          done

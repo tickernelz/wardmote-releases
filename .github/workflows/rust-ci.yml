@@ -735,10 +735,10 @@ jobs:
             (cd "packages/plugins/sandbox-providers/$package" && pnpm install --ignore-workspace --lockfile=false --ignore-scripts --config.strict-dep-builds=false)
           done
           node scripts/link-plugin-dev-sdk.mjs
-          mapfile -t files < <(git ls-files -- 'packages/plugins/**/*.test.ts' 'packages/plugins/**/*.spec.ts' 'packages/adapters/*/src/ui/*.test.ts' ':!packages/plugins/plugin-llm-wiki/**')
+          mapfile -t files < <(git ls-files -- 'packages/plugins/**/*.test.ts' 'packages/plugins/**/*.spec.ts' 'packages/adapters/*/src/ui/*.test.ts' ':!packages/plugins/sdk/**')
           echo "plugin files=${#files[@]}"
           test "${#files[@]}" -gt 0
-          pnpm exec vitest run "${files[@]}" --allowOnly=false \
+          NODE_ENV=test pnpm exec vitest run "${files[@]}" --allowOnly=false \
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/ci-reports/standalone-plugins.json"
       - name: Publish the test reports
         if: ${{ !cancelled() }}

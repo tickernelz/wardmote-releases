@@ -497,6 +497,7 @@ jobs:
           ls "$reports"
           runner=()
           if [ -f "$reports/native-multiuser.json" ]; then runner+=(--runner-report "$reports/native-multiuser.json"); fi
+          if [ -f "$reports/ai-connections-app.json" ]; then runner+=(--runner-report "$reports/ai-connections-app.json"); fi
           for file in "$reports"/ui-vitest-*.json "$reports"/e2e-*.json "$reports"/mobile-shell.json "$reports"/contrast-gate.json "$reports"/package-vitest.json "$reports"/standalone-*.json; do
             if [ -f "$file" ]; then runner+=(--runner-report "$file"); fi
           done
