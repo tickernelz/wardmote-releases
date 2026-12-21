@@ -204,8 +204,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CACHE_PREFIX: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-ui-dist-
         run: bash .github/scripts/rust-ci-prune-caches.sh age 6
-  test-opt0:
-    name: Rust tests opt0 (${{ matrix.shard }})
+  test:
+    name: Rust tests (${{ matrix.shard }})
     if: ${{ inputs.lane != 'fast' }}
     needs: ui-build
     runs-on: ubuntu-latest
@@ -226,7 +226,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
-      RUST_TEST_SPLIT_PACKAGES: wm-edge,wm-store
+      RUST_TEST_SPLIT_PACKAGES: wm-edge
       RUST_TEST_PART: ${{ matrix.part }}
       RUST_TEST_DOC: ${{ matrix.doc }}
     steps:
@@ -406,28 +406,21 @@ jobs:
       - name: Run the workspace tests
         run: |
           doc=()
-          if [ "$RUST_TEST_DOC" = true ]; then doc=(--doc); fi
-          python3 .github/scripts/cargo-workspace-test-report.py --manifest Cargo.toml --cargo-arg=--no-default-features --cargo-arg=--timings --jobs 4 \
+          if [ "$RUST_TEST_DOC" = true ]; then doc=(--doc --doc-arg=--features=wm-core/test-fixtures); fi
+          python3 .github/scripts/cargo-workspace-test-report.py --manifest Cargo.toml --cargo-arg=--no-default-features --jobs 4 \
             --packages "$RUST_TEST_SPLIT_PACKAGES" --part "$RUST_TEST_PART" "${doc[@]}" \
             --deadline "$RUST_TESTS_DEADLINE" --out ".ci-handoff/cargo-workspace-$RUST_TEST_PART/cargo-test.json"
-      - name: Upload the cargo timings
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: cargo-timings-opt0-${{ matrix.part }}
-          path: target/cargo-timings/
-          retention-days: 3
       - name: Hand the raw test report to the report job
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: cargo-test-report-opt0-${{ matrix.part }}
+          name: cargo-test-report-workspace-${{ matrix.part }}
           path: .ci-handoff/cargo-workspace-${{ matrix.part }}/
           if-no-files-found: error
           retention-days: 1
           overwrite: true
-  test-opt1:
-    name: Rust tests opt1 (${{ matrix.shard }})
+  test-before:
+    name: Rust tests before
     if: ${{ inputs.lane != 'fast' }}
     needs: ui-build
     runs-on: ubuntu-latest
@@ -435,25 +428,10 @@ jobs:
       contents: read
       actions: write
     timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - part: listed
-            shard: 1 of 2
-            doc: false
-          - part: rest
-            shard: 2 of 2
-            doc: true
     env:
-      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
-      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
-      RUST_TEST_SPLIT_PACKAGES: wm-edge,wm-store
-      RUST_TEST_PART: ${{ matrix.part }}
-      RUST_TEST_DOC: ${{ matrix.doc }}
+      CARGO_PROFILE_DEV_OPT_LEVEL: "0"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
     steps:
-      - name: Set the test deadline before the job timeout
-        run: echo "RUST_TESTS_DEADLINE=$(( $(date +%s) + 37 * 60 ))" >> "$GITHUB_ENV"
       - name: Check out the source
         timeout-minutes: 10
         env:
@@ -605,10 +583,11 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-test-opt0-${{ matrix.part }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ inputs.sha }}
+            target
+          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-test-opt0-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ inputs.sha }}
           restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-test-opt0-${{ matrix.part }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-            rust-ci-v3-${{ runner.os }}-main-test-opt0-${{ matrix.part }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-test-opt0-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+            rust-ci-v3-${{ runner.os }}-main-test-opt0-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - name: Align restored target timestamps
         run: bash .github/scripts/rust-ci-invalidate-fallback.sh
       - name: Fetch locked crates
@@ -627,24 +606,147 @@ jobs:
           "$pg_bin/postgres" --version
       - name: Run the workspace tests
         run: |
-          doc=()
-          if [ "$RUST_TEST_DOC" = true ]; then doc=(--doc); fi
-          python3 .github/scripts/cargo-workspace-test-report.py --manifest Cargo.toml --cargo-arg=--no-default-features --cargo-arg=--timings --jobs 4 \
-            --packages "$RUST_TEST_SPLIT_PACKAGES" --part "$RUST_TEST_PART" "${doc[@]}" \
-            --deadline "$RUST_TESTS_DEADLINE" --out ".ci-handoff/cargo-workspace-$RUST_TEST_PART/cargo-test.json"
-      - name: Upload the cargo timings
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: cargo-timings-opt1-${{ matrix.part }}
-          path: target/cargo-timings/
-          retention-days: 3
+          cargo test --workspace --locked --offline --no-default-features --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/rust-test-artifacts.json"
+          cargo metadata --format-version=1 --no-deps > "$RUNNER_TEMP/rust-test-metadata.json"
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import shlex
+          import subprocess
+          import sys
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
+
+          runner_temp = Path(os.environ["RUNNER_TEMP"])
+
+          metadata = json.loads((runner_temp / "rust-test-metadata.json").read_text())
+          package_dir = {package["id"]: str(Path(package["manifest_path"]).parent) for package in metadata["packages"]}
+          package_name = {package["id"]: package["name"] for package in metadata["packages"]}
+          library_package = {
+              target["name"].replace("-", "_"): package["name"]
+              for package in metadata["packages"]
+              for target in package["targets"]
+              if "lib" in target["kind"] or "proc-macro" in target["kind"]
+          }
+          seen = set()
+          targets = []
+          for line in (runner_temp / "rust-test-artifacts.json").read_text().splitlines():
+              try:
+                  message = json.loads(line)
+              except ValueError:
+                  continue
+              if message.get("reason") != "compiler-artifact":
+                  continue
+              if not message.get("executable") or not message.get("profile", {}).get("test"):
+                  continue
+              target = message["target"]
+              key = (message["package_id"], target["name"])
+              if key in seen:
+                  continue
+              seen.add(key)
+              targets.append((package_name[message["package_id"]], target["name"], package_dir[message["package_id"]], message["executable"]))
+          if not targets:
+              raise SystemExit("no test executables were reported")
+
+          libtest_json = ["-Z", "unstable-options", "--format", "json", "--report-time"]
+          report_targets = []
+          report_path = Path(".ci-handoff") / "cargo-workspace" / "cargo-test.json"
+
+          def write_report():
+              report_path.parent.mkdir(parents=True, exist_ok=True)
+              report_path.write_text(json.dumps({"targets": report_targets}))
+
+          def split_libtest(output):
+              events = []
+              text = []
+              for line in output.splitlines():
+                  try:
+                      event = json.loads(line)
+                  except ValueError:
+                      text.append(line)
+                      continue
+                  if isinstance(event, dict) and "type" in event:
+                      events.append(event)
+                  else:
+                      text.append(line)
+              return events, text
+
+          def readable(events, text):
+              lines = list(text)
+              for event in events:
+                  if event.get("type") == "test" and event.get("event") == "failed":
+                      lines.append(f"test {event.get('name')} ... FAILED")
+                      if event.get("stdout"):
+                          lines.append(event["stdout"])
+              return "\n".join(lines)
+
+          def run(item):
+              package, name, cwd, executable = item
+              process = subprocess.run(
+                  [executable, *libtest_json],
+                  cwd=cwd,
+                  capture_output=True,
+                  text=True,
+                  errors="replace",
+                  env=dict(os.environ, RUSTC_BOOTSTRAP="1"),
+              )
+              return package, name, process.returncode, process.stdout, process.stderr
+
+          failed = False
+          with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+              for package, name, code, stdout, stderr in pool.map(run, targets):
+                  events, text = split_libtest(stdout)
+                  report_targets.append({"package": package, "target": name, "kind": "test", "events": [event for event in events if event.get("type") == "test"]})
+                  if code != 0:
+                      failed = True
+                      output = readable(events, text)
+                      sys.stderr.write(f"test target failed: {name} (exit {code})\n{output}\n{stderr}\n")
+          if failed:
+              write_report()
+              raise SystemExit(1)
+          print(f"ran {len(targets)} test executables in parallel")
+          rustdoc = runner_temp / "rustdoc-libtest-json"
+          rustdoc.write_text('#!/bin/sh\nRUSTC_BOOTSTRAP=1 exec rustdoc "$@"\n')
+          rustdoc.chmod(0o755)
+          doc_command = "cargo test --workspace --locked --offline --no-default-features --doc"
+          doc_tests = subprocess.run(
+              [*shlex.split(doc_command), "--", *libtest_json],
+              stdout=subprocess.PIPE,
+              stderr=subprocess.STDOUT,
+              text=True,
+              errors="replace",
+              env=dict(os.environ, RUSTDOC=str(rustdoc)),
+          )
+          current = None
+          doc_text = []
+          doc_events = []
+          for line in doc_tests.stdout.splitlines():
+              crate = re.fullmatch(r"\s*Doc-tests (\S+)", re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", line))
+              if crate:
+                  doc_text.append(line)
+                  current = {"package": library_package.get(crate.group(1), crate.group(1)), "target": crate.group(1), "kind": "doc", "events": []}
+                  report_targets.append(current)
+                  continue
+              events, text = split_libtest(line)
+              doc_text.extend(text)
+              doc_events.extend(events)
+              if current is not None:
+                  current["events"].extend(event for event in events if event.get("type") == "test")
+          write_report()
+          doc_output = readable(doc_events, doc_text)
+          sys.stdout.write(doc_output + "\n")
+          if doc_tests.returncode != 0:
+              doc_code = doc_tests.returncode if doc_tests.returncode > 0 else 1
+              sys.stderr.write(f"test target failed: doc-tests (exit {doc_code})\n")
+              raise SystemExit(doc_code)
+          PY
       - name: Hand the raw test report to the report job
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: cargo-test-report-opt1-${{ matrix.part }}
-          path: .ci-handoff/cargo-workspace-${{ matrix.part }}/
+          name: cargo-test-report-workspace-before
+          path: .ci-handoff/cargo-workspace/
           if-no-files-found: error
           retention-days: 1
           overwrite: true
