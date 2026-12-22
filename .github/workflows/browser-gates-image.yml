@@ -1,0 +1,113 @@
+name: Browser gates image
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Source branch the commit belongs to
+        required: true
+        type: string
+      sha:
+        description: Full source commit sha the Dockerfile is read from
+        required: true
+        type: string
+
+run-name: Browser gates image ${{ inputs.ref }} @ ${{ inputs.sha }}
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: browser-gates-image-${{ inputs.ref }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: Build the Mobile shell and contrast gate image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      IMAGE: ghcr.io/tickernelz/wardmote-releases/browser-gates
+    steps:
+      - name: Check out the source
+        timeout-minutes: 10
+        env:
+          SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          SOURCE_SHA: ${{ inputs.sha }}
+          SOURCE_FETCH_DEPTH: "1"
+          SOURCE_FETCH_TAGS: "false"
+        run: |
+          if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
+            echo "the sha input must be a full 40-character commit sha"
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/source-deploy-key"
+          known_hosts="$RUNNER_TEMP/source-known-hosts"
+          trap 'rm -f "$key"' EXIT
+          printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
+          printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+          git init --quiet "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git remote add origin git@github.com:tickernelz/wardmote.git
+          git fetch --quiet --no-tags --depth="$SOURCE_FETCH_DEPTH" origin "$SOURCE_SHA"
+          git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
+          git checkout --quiet --detach "$SOURCE_SHA"
+
+      - name: Look up the tag for this Dockerfile
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin >/dev/null
+          version="$(sed -n 's/^ARG PLAYWRIGHT_VERSION=//p' .github/browser-gates.Dockerfile)"
+          tag="$IMAGE:playwright-$version-$(sha256sum .github/browser-gates.Dockerfile | cut -c1-12)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if published="$(docker buildx imagetools inspect "$tag" 2>/dev/null)"; then
+            digest="$(sed -n 's/^Digest: *//p' <<<"$published")"
+            echo "$tag is already published; tags stay immutable, so nothing is rebuilt."
+            echo "Pin in rust-ci.yml: \`$IMAGE@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "digest $IMAGE@$digest"
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        if: steps.build.outputs.published != 'true'
+        env:
+          TAG: ${{ steps.build.outputs.tag }}
+        run: |
+          docker build --pull --tag "$TAG" - < .github/browser-gates.Dockerfile
+          docker image ls "$TAG" --format 'size {{.Size}}'
+
+      - name: Smoke the browsers
+        if: steps.build.outputs.published != 'true'
+        env:
+          TAG: ${{ steps.build.outputs.tag }}
+        run: |
+          docker run --rm --init --ipc=host --user 1001:1001 -e HOME=/tmp "$TAG" sh -c '
+            set -e
+            node --version
+            pnpm --version
+            ls "$PLAYWRIGHT_BROWSERS_PATH"
+            test -n "$(find "$PLAYWRIGHT_BROWSERS_PATH" -path "*webkit*" -name pw_run.sh)"
+            test -n "$(find "$PLAYWRIGHT_BROWSERS_PATH" -name chrome-headless-shell -type f)"
+          '
+
+      - name: Push
+        if: steps.build.outputs.published != 'true'
+        env:
+          TAG: ${{ steps.build.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin >/dev/null
+          docker push "$TAG"
+          digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$TAG")"
+          echo "Pin in rust-ci.yml: \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "digest $digest"
