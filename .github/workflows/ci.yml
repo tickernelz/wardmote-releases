@@ -322,6 +322,7 @@ jobs:
           node --test ./scripts/check-no-omp-adapter-deps.test.mjs
           node --test ./scripts/__tests__/run-vitest-stable-shard.test.mjs
           node --test ./scripts/__tests__/e2e-shard.test.mjs
+          node --test ./scripts/__tests__/local-browser-artifacts.test.mjs
           node --test ./scripts/__tests__/ci-timing-report.test.mjs
           node --test ./scripts/__tests__/server-vitest-exit-code.test.mjs
           node --test ./scripts/__tests__/build-standalone-concurrency.test.mjs
