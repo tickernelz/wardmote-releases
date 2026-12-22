@@ -503,7 +503,7 @@ jobs:
               echo "skipping $file: every journey in it is a listed known failure, so it holds no spec"
             fi
           done
-          for file in "$reports"/ui-vitest-*.json "$reports"/e2e-*.json "$reports"/mobile-shell.json "$reports"/contrast-gate.json "$reports"/package-vitest.json "$reports"/standalone-*.json; do
+          for file in "$reports"/ui-vitest-*.json "$reports"/e2e-*.json "$reports"/ui-bootstrap.json "$reports"/mobile-shell.json "$reports"/contrast-gate.json "$reports"/package-vitest.json "$reports"/standalone-*.json; do
             if [ -f "$file" ]; then runner+=(--runner-report "$file"); fi
           done
           status=0

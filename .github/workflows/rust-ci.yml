@@ -787,10 +787,14 @@ jobs:
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Install the pnpm version the runner packaging suite packs with
+        run: npm install --prefix "$RUNNER_TEMP/runner-pack-pnpm" --no-save --ignore-scripts --no-audit --no-fund pnpm@9.15.4
       - name: Run the standalone Node suites
+        env:
+          npm_execpath: ${{ runner.temp }}/runner-pack-pnpm/node_modules/pnpm/bin/pnpm.cjs
         run: |
           mkdir -p "$RUNNER_TEMP/ci-reports"
-          mapfile -t files < <(git ls-files -- 'apps/local-browser/*.test.mjs' 'scripts/*.test.mjs' 'scripts/*.test.js' '.github/scripts/tests/*.test.mjs' '.agents/skills/*.test.mjs' 'tests/e2e/*.test.mjs' 'tests/e2e/*.test.mts' 'packages/wardmote-runner/test-support/*.test.mjs' 'packages/wardmote-runner/scripts/candidate-provider-pack.test.mjs' 'packages/wardmote-runner/scripts/aws-agentcore-provisioning.test.mjs' 'packages/wardmote-runner/test/acpx-codex-package-contract.test.mjs')
+          mapfile -t files < <(git ls-files -- 'apps/local-browser/*.test.mjs' 'scripts/*.test.mjs' 'scripts/*.test.js' '.github/scripts/tests/*.test.mjs' '.agents/skills/*.test.mjs' 'tests/e2e/*.test.mjs' 'tests/e2e/*.test.mts' 'packages/wardmote-runner/test-support/*.test.mjs' 'packages/wardmote-runner/scripts/candidate-provider-pack.test.mjs' 'packages/wardmote-runner/scripts/aws-agentcore-provisioning.test.mjs' 'packages/wardmote-runner/scripts/build-verified-provider-entrypoints.test.mjs' 'packages/wardmote-runner/scripts/cursor-provisioner-layout.test.mjs' 'packages/wardmote-runner/scripts/installed-package-pack.test.mjs' 'packages/wardmote-runner/scripts/local-provider-smoke-environment.test.mjs' 'packages/wardmote-runner/scripts/release-provider-pack.test.mjs' 'packages/wardmote-runner/scripts/runner-package-executable.test.mjs' 'packages/wardmote-runner/scripts/stage-runner-binary.test.mjs' 'packages/wardmote-runner/test/acpx-codex-package-contract.test.mjs')
           echo "node files=${#files[@]}"
           test "${#files[@]}" -gt 0
           node --test --test-reporter=./.github/scripts/node-test-report.mjs --test-reporter-destination="$RUNNER_TEMP/ci-reports/standalone-node.json" "${files[@]}"
