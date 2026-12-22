@@ -1074,6 +1074,7 @@ jobs:
   e2e:
     name: E2E (${{ matrix.shard }})
     if: ${{ inputs.lane != 'fast' && (inputs.ui != 'skip' || inputs.ref == 'rust') }}
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
@@ -1207,6 +1208,13 @@ jobs:
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Verify runner Chrome
         run: google-chrome --version
+      - name: Download the verifier binary for the dashboard spec
+        uses: actions/download-artifact@v7
+        with:
+          name: wm-verify-bin
+          path: target/debug
+      - name: Make the verifier binary executable
+        run: chmod +x target/debug/wm-verify
       - name: Generate Wardmote config
         run: |
           mkdir -p ~/.wardmote/instances/default
@@ -2271,6 +2279,14 @@ jobs:
           path: |
             target/debug/wardmote
             target/debug/wm-verify
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - name: Upload the verifier binary for browser tests
+        uses: actions/upload-artifact@v7
+        with:
+          name: wm-verify-bin
+          path: target/debug/wm-verify
           if-no-files-found: error
           retention-days: 1
           overwrite: true
