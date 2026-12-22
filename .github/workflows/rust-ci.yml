@@ -661,7 +661,7 @@ jobs:
       - name: Run the package Vitest projects
         run: |
           pnpm exec vitest run --project scripts --project @tickernelz/wardmote-shared --project @tickernelz/wardmote-adapter-utils \
-            --project @tickernelz/wardmote-plugin-sdk \
+            --project @tickernelz/wardmote-plugin-sdk --project @tickernelz/wardmote-skills-catalog \
             --exclude '**/dist/**' --allowOnly=false \
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/ci-reports/vitest.json"
       - name: Publish the test reports
@@ -1131,6 +1131,16 @@ jobs:
         run: NATIVE_MULTIUSER_KNOWN_FAILURES="$(node .github/scripts/playwright-known-failures.mjs native-multiuser)" bash scripts/native-multiuser-e2e.sh
       - name: Prove that a journey outside the known failures keeps the job red
         run: |
+          listed="$(node .github/scripts/playwright-known-failures.mjs native-multiuser)"
+          if [ -z "$listed" ]; then
+            jq -e --slurpfile list .github/playwright-known-failures.json '
+              ($list[0]["native-multiuser"] | length) == 0 and
+              ([.. | objects | .specs? // [] | .[] | select(.file == "multi-user-authenticated.spec.ts")] as $specs |
+               ($specs | length) > 0 and
+               all($specs[]; (.tests | length) == 1 and .tests[0].status == "expected"))
+            ' "$RUNNER_TEMP/ci-reports/native-multiuser.json"
+            exit 0
+          fi
           control="$RUNNER_TEMP/known-failure-control"
           mkdir -p "$control"
           if RUNNER_TEMP="$control" NATIVE_MULTIUSER_KNOWN_FAILURES= bash scripts/native-multiuser-e2e.sh; then
@@ -1522,7 +1532,7 @@ jobs:
       contents: read
       packages: read
     env:
-      BROWSER_GATES_IMAGE: ghcr.io/tickernelz/wardmote/browser-gates@sha256:0c31673e81545dca2ea58154216866b4913ecb7b87277feca74ff65031af17cd
+      BROWSER_GATES_IMAGE: ghcr.io/tickernelz/wardmote-releases/browser-gates@sha256:493636feeb77adf430e18d58d444b8b5547b73d1ab8e3c6ccd3b873c524ba8a6
     steps:
       - name: Check out the source
         timeout-minutes: 10

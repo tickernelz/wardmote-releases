@@ -496,15 +496,12 @@ jobs:
           reports="$RUNNER_TEMP/ci-reports"
           ls "$reports"
           runner=()
-          for file in "$reports/native-multiuser.json" "$reports/ai-connections-app.json"; do
-            if [ -f "$file" ] && jq -e '[.. | objects | .specs? // [] | .[]] | length > 0' "$file" >/dev/null; then
+          for file in "$reports"/*.json; do
+            if jq -e '((.testResults // []) | length > 0) or ([.. | objects | .specs? // [] | .[]] | length > 0)' "$file" >/dev/null; then
               runner+=(--runner-report "$file")
-            elif [ -f "$file" ]; then
-              echo "skipping $file: every journey in it is a listed known failure, so it holds no spec"
+            else
+              echo "skipping $file: it holds no test file or spec"
             fi
-          done
-          for file in "$reports"/ui-vitest-*.json "$reports"/e2e-*.json "$reports"/ui-bootstrap.json "$reports"/mobile-shell.json "$reports"/contrast-gate.json "$reports"/package-vitest.json "$reports"/standalone-*.json; do
-            if [ -f "$file" ]; then runner+=(--runner-report "$file"); fi
           done
           status=0
           perf-bin/wm-verify parity-witnesses --baseline "$BASELINE_SHA" --baseline-tree "$BASELINE_TREE" \
