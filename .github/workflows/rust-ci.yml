@@ -794,7 +794,7 @@ jobs:
           npm_execpath: ${{ runner.temp }}/runner-pack-pnpm/node_modules/pnpm/bin/pnpm.cjs
         run: |
           mkdir -p "$RUNNER_TEMP/ci-reports"
-          mapfile -t files < <(git ls-files -- 'apps/local-browser/*.test.mjs' 'scripts/*.test.mjs' 'scripts/*.test.js' '.github/scripts/tests/*.test.mjs' '.agents/skills/*.test.mjs' 'tests/e2e/*.test.mjs' 'tests/e2e/*.test.mts' 'packages/wardmote-runner/test-support/*.test.mjs' 'packages/wardmote-runner/scripts/candidate-provider-pack.test.mjs' 'packages/wardmote-runner/scripts/aws-agentcore-provisioning.test.mjs' 'packages/wardmote-runner/scripts/build-verified-provider-entrypoints.test.mjs' 'packages/wardmote-runner/scripts/cursor-provisioner-layout.test.mjs' 'packages/wardmote-runner/scripts/installed-package-pack.test.mjs' 'packages/wardmote-runner/scripts/local-provider-smoke-environment.test.mjs' 'packages/wardmote-runner/scripts/release-provider-pack.test.mjs' 'packages/wardmote-runner/scripts/runner-package-executable.test.mjs' 'packages/wardmote-runner/scripts/stage-runner-binary.test.mjs' 'packages/wardmote-runner/test/acpx-codex-package-contract.test.mjs')
+          mapfile -t files < <(git ls-files -- 'apps/local-browser/*.test.mjs' 'scripts/*.test.mjs' 'scripts/*.test.js' '.github/scripts/tests/*.test.mjs' '.agents/skills/*.test.mjs' 'tests/e2e/*.test.mjs' 'tests/e2e/*.test.mts' 'packages/wardmote-runner/test-support/*.test.mjs' 'packages/wardmote-runner/scripts/candidate-provider-pack.test.mjs' 'packages/wardmote-runner/scripts/aws-agentcore-provisioning.test.mjs' 'packages/wardmote-runner/scripts/cursor-provisioner-layout.test.mjs' 'packages/wardmote-runner/scripts/installed-package-pack.test.mjs' 'packages/wardmote-runner/scripts/local-provider-smoke-environment.test.mjs' 'packages/wardmote-runner/scripts/release-provider-pack.test.mjs' 'packages/wardmote-runner/scripts/runner-package-executable.test.mjs' 'packages/wardmote-runner/scripts/stage-runner-binary.test.mjs' 'packages/wardmote-runner/test/acpx-codex-package-contract.test.mjs')
           echo "node files=${#files[@]}"
           test "${#files[@]}" -gt 0
           node --test --test-reporter=./.github/scripts/node-test-report.mjs --test-reporter-destination="$RUNNER_TEMP/ci-reports/standalone-node.json" "${files[@]}"
@@ -1144,9 +1144,16 @@ jobs:
             ($failed | length) == ($listed | length) and
             all($failed[]; . as $title | any($listed[]; endswith($title)))
           ' "$control/ci-reports/native-multiuser.json"
+      - name: Run the provider entrypoint suite against the native command
+        if: ${{ !cancelled() }}
+        env:
+          WARDMOTE_BIN: ${{ github.workspace }}/target/debug/wardmote
+        run: |
+          mkdir -p "$RUNNER_TEMP/ci-reports"
+          node --test --test-reporter=./.github/scripts/node-test-report.mjs --test-reporter-destination="$RUNNER_TEMP/ci-reports/standalone-provider-entrypoints.json" packages/wardmote-runner/scripts/build-verified-provider-entrypoints.test.mjs
       - name: Publish the test reports
         if: ${{ !cancelled() }}
-        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --playwright "native-multiuser=$RUNNER_TEMP/ci-reports/native-multiuser.json"
+        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --playwright "native-multiuser=$RUNNER_TEMP/ci-reports/native-multiuser.json" --vitest "standalone-provider-entrypoints=$RUNNER_TEMP/ci-reports/standalone-provider-entrypoints.json"
       - name: Upload the test reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
@@ -2423,6 +2430,8 @@ jobs:
       RUST_TEST_DOC: ${{ matrix.doc }}
       RUST_TEST_SELECT: ${{ matrix.select && toJSON(matrix.select) || '' }}
     steps:
+      - name: Reserve the fixed service ports outside the ephemeral range
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=42000-42999,52000-52999
       - name: Set the test deadline before the job timeout
         run: echo "RUST_TESTS_DEADLINE=$(( $(date +%s) + 37 * 60 ))" >> "$GITHUB_ENV"
       - name: Check out the source
