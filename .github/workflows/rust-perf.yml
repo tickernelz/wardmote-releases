@@ -16,7 +16,7 @@ on:
         description: Full sha of the pinned baseline the candidate is compared with
         required: false
         type: string
-        default: 49afdc82bcc8e24d413fac005e959d5ff86e2619
+        default: 64b9085a6f77b4b061d8e6b26b63f19d4fdf7050
       kinds:
         description: JSON array of measurements to run (startup, recovery, idle, backlog, connections, api, probes, parity, census); each runs on its own runner except api, which spreads three sweep pairs and the seven trial pairs over three rounds of runners
         required: false
