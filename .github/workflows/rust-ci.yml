@@ -3220,6 +3220,7 @@ jobs:
           pnpm run preflight:workspace-links
           pnpm --filter '@tickernelz/wardmote-server...' --filter '@tickernelz/wardmote-ui...' --filter '!@tickernelz/wardmote-runner' --workspace-concurrency=1 -r build
           cp -rT ui/dist server/ui-dist
+          git reset --hard
       - name: Build the native binary against the predecessor board bundle
         id: predecessor-build
         env:
