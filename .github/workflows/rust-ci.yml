@@ -65,13 +65,13 @@ jobs:
       base: ${{ steps.base.outputs.base }}
       jobs: ${{ steps.affected.outputs.jobs || '[]' }}
       packages: ${{ steps.affected.outputs.packages }}
-      matrix: ${{ steps.affected.outputs.matrix }}
+      matrix: ${{ steps.affected.outputs.matrix || steps.full.outputs.matrix }}
       ui_matrix: ${{ steps.affected.outputs.ui_matrix }}
       ui_files: ${{ steps.affected.outputs.ui_files }}
       e2e_matrix: ${{ steps.affected.outputs.e2e_matrix }}
     steps:
       - name: Check out the source
-        if: ${{ inputs.lane == 'affected' }}
+        if: ${{ inputs.lane != 'fast' }}
         timeout-minutes: 10
         env:
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
@@ -119,6 +119,12 @@ jobs:
           SINCE_SHA: ${{ inputs.since }}
           MAIN_SHA: ${{ steps.base.outputs.base }}
         run: node .github/scripts/rust-ci-plan.mjs "$SINCE_SHA" "$MAIN_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Spread every Rust test over the test jobs
+        id: full
+        if: ${{ inputs.lane == 'full' }}
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: node .github/scripts/rust-ci-plan.mjs --full | tee -a "$GITHUB_STEP_SUMMARY"
   ui-typecheck:
     name: UI typecheck
     needs: plan
@@ -2427,18 +2433,15 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: write
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.matrix || '{"include":[{"part":"listed","shard":"1 of 2","doc":true},{"part":"rest","shard":"2 of 2","doc":false}]}') }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix || '{"include":[]}') }}
     env:
       CARGO_PROFILE_DEV_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
-      RUST_TEST_SPLIT_PACKAGES: wm-edge,wm-store
       RUST_TEST_PART: ${{ matrix.part }}
-      RUST_TEST_DOC: ${{ matrix.doc }}
-      RUST_TEST_SELECT: ${{ matrix.select && toJSON(matrix.select) || '' }}
+      RUST_TEST_SELECT: ${{ toJSON(matrix.select) }}
     steps:
       - name: Reserve the fixed service ports outside the ephemeral range
         run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=42000-42999,52000-52999
@@ -2587,21 +2590,6 @@ jobs:
           mkdir -p .cargo
           printf '%s\n' '[profile.dev.package."*"]' 'opt-level = 1' '[profile.test.package."*"]' 'opt-level = 1' > .cargo/config.toml
           cat .cargo/config.toml
-      - name: Restore the Cargo cache
-        id: cargo-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-test-opt0-${{ matrix.part }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ inputs.sha }}
-          restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-test-opt0-${{ matrix.part }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-            rust-ci-v3-${{ runner.os }}-main-test-opt0-${{ matrix.part }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-      - name: Align restored target timestamps
-        run: bash .github/scripts/rust-ci-invalidate-fallback.sh
       - name: Fetch locked crates
         run: cargo fetch --locked
       - name: Install PostgreSQL server binaries
@@ -2620,14 +2608,8 @@ jobs:
         run: git update-index -q --refresh
       - name: Run the workspace tests
         run: |
-          if [ -n "$RUST_TEST_SELECT" ]; then
-            scope=(--select "$RUST_TEST_SELECT")
-          else
-            scope=(--packages "$RUST_TEST_SPLIT_PACKAGES" --part "$RUST_TEST_PART")
-            if [ "$RUST_TEST_DOC" = true ]; then scope+=(--doc); fi
-          fi
           python3 .github/scripts/cargo-workspace-test-report.py --manifest Cargo.toml --cargo-arg=--no-default-features --jobs 4 \
-            "${scope[@]}" --deadline "$RUST_TESTS_DEADLINE" --out ".ci-handoff/cargo-workspace-$RUST_TEST_PART/cargo-test.json"
+            --select "$RUST_TEST_SELECT" --deadline "$RUST_TESTS_DEADLINE" --out ".ci-handoff/cargo-workspace-$RUST_TEST_PART/cargo-test.json"
       - name: Hand the raw test report to the report job
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
@@ -2637,27 +2619,6 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           overwrite: true
-      - name: Record cached source revision
-        if: ${{ success() && inputs.lane == 'full' && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
-        run: |
-          mkdir -p target
-          git rev-parse HEAD > target/.rust-ci-source-sha
-      - name: Save the Cargo cache
-        if: ${{ success() && inputs.lane == 'full' && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
-      - name: Prune older Cargo caches
-        if: ${{ success() && inputs.lane == 'full' && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CACHE_PREFIX: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-test-opt0-${{ matrix.part }}-
-        run: bash .github/scripts/rust-ci-prune-caches.sh keep 1
   main-delta:
     name: Main delta ledger
     needs: plan
@@ -2871,17 +2832,42 @@ jobs:
           name: cargo-test-report-runner
           path: .ci-handoff/cargo-test-report-runner/
       - name: Merge the cargo test reports
+        env:
+          TEST_MATRIX: ${{ needs.plan.outputs.matrix || '{"include":[]}' }}
         run: |
           python3 - <<'PY'
           import json
+          import os
           from pathlib import Path
 
           handoff = Path(".ci-handoff")
+          parts = json.loads(os.environ["TEST_MATRIX"])["include"]
+          single = handoff / "cargo-test.json"
           targets = []
-          for report in sorted(handoff.glob("cargo-test-report-*/cargo-test.json")):
-              targets.extend(json.loads(report.read_text())["targets"])
-          (handoff / "cargo-test.json").write_text(json.dumps({"targets": targets}))
+          missing = []
+          for part in parts:
+              report = handoff / f"cargo-test-report-workspace-{part['part']}" / "cargo-test.json"
+              if len(parts) == 1 and single.is_file():
+                  report = single
+              if not report.is_file():
+                  missing.append(f"no report from Rust tests ({part['shard']})")
+                  continue
+              found = json.loads(report.read_text())["targets"]
+              targets.extend(found)
+              reported = {(target["package"], target["target"]) for target in found if target["kind"] == "test"}
+              for entry in part["select"]:
+                  planned = {(entry["package"], name) for name in entry["tests"]}
+                  missing.extend(f"no result from Rust tests ({part['shard']}): {package}::{name}" for package, name in sorted(planned - reported))
+                  if entry["units"] and not any(package == entry["package"] for package, _ in reported - planned):
+                      missing.append(f"no result from Rust tests ({part['shard']}): unit tests of {entry['package']}")
+          runner = handoff / "cargo-test-report-runner" / "cargo-test.json"
+          if runner.is_file():
+              targets.extend(json.loads(runner.read_text())["targets"])
+          single.write_text(json.dumps({"targets": targets}))
           print(f"merged {len(targets)} test targets")
+          for line in missing:
+              print(line)
+          raise SystemExit(1 if missing else 0)
           PY
       - name: Publish the test reports
         if: ${{ !cancelled() }}
