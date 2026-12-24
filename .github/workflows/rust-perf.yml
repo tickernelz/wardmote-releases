@@ -435,7 +435,10 @@ jobs:
           perf-bin/wm-verify obligations --source "$BASELINE_SHA" --evidence "$EVIDENCE" > "$WORK/obligations-summary.json"
           perf-bin/wm-verify operations --checkout "$BASELINE_CHECKOUT" --source "$BASELINE_SHA" > "$WORK/operations.json"
           perf-bin/wm-verify operations --checkout "$BASELINE_CHECKOUT" --source "$BASELINE_SHA" --evidence "$EVIDENCE" > "$WORK/operations-summary.json"
-          xz -dc crates/wm-verify/frozen/registrations.json.xz > "$EVIDENCE/registrations.json"
+          xz -dc crates/wm-verify/frozen/registrations.json.xz > "$WORK/frozen-registrations.json"
+          perf-bin/wm-verify seal-registrations --source "$BASELINE_SHA" --frozen "$WORK/frozen-registrations.json" \
+            --digest crates/wm-verify/frozen/registrations.sha256 --evidence "$EVIDENCE" > "$WORK/registrations-summary.json"
+          rm "$WORK/frozen-registrations.json"
           ls -l "$EVIDENCE"
       - name: Freeze the predecessor's operations
         if: ${{ matrix.kind == 'probes' }}
