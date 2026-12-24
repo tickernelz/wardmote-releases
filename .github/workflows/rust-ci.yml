@@ -1134,7 +1134,16 @@ jobs:
           echo "$pg_bin" >> "$GITHUB_PATH"
           pnpm exec playwright install --with-deps chromium
       - name: Run the authenticated journeys that are not known failures
+        id: authenticated-journeys
         run: NATIVE_MULTIUSER_KNOWN_FAILURES="$(node .github/scripts/playwright-known-failures.mjs native-multiuser)" bash scripts/native-multiuser-e2e.sh
+      - name: Upload the evidence of the failed journeys
+        if: ${{ failure() && steps.authenticated-journeys.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-multiuser-evidence
+          path: ${{ runner.temp }}/native-multiuser-evidence/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Prove that a journey outside the known failures keeps the job red
         run: |
           listed="$(node .github/scripts/playwright-known-failures.mjs native-multiuser)"
