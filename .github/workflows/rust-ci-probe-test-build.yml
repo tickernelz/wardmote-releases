@@ -3085,7 +3085,9 @@ jobs:
     name: Prepare the Rust test build
     if: ${{ inputs.lane == 'full' || contains(fromJSON(needs.plan.outputs.jobs),
       'test') }}
-    needs: plan
+    needs:
+      - plan
+      - ui-build
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -3166,6 +3168,23 @@ jobs:
           rustc --version
 
           cargo --version
+      - name: Download the board UI distribution
+        uses: actions/download-artifact@v7
+        with:
+          name: ui-dist
+          path: ui/dist
+      - name: Verify the board UI distribution
+        env:
+          SOURCE_SHA: ${{ inputs.sha }}
+        run: >
+          if ! test -s ui/dist/index.html; then
+            echo "the board UI distribution for $SOURCE_SHA was not downloaded" >&2
+            exit 1
+          fi
+
+          test -s ui/dist/share.html
+
+          find ui/dist -exec touch -h -t 200001010000 {} +
       - name: Compile the workspace crates unoptimized and the dependencies at opt-level
           1
         run: >
