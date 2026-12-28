@@ -61,14 +61,23 @@ jobs:
           git init --quiet "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
           git remote add origin git@github.com:tickernelz/wardmote.git
+          fetch() {
+            attempt=1
+            while [ "$attempt" -le 3 ]; do
+              timeout 90 git fetch --quiet "$@" && return 0
+              echo "git fetch attempt $attempt of 3 failed or passed 90 s" >&2
+              attempt=$((attempt + 1))
+            done
+            return 1
+          }
           if [ "$SOURCE_FETCH_DEPTH" = 0 ]; then
-            git fetch --quiet --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+            fetch --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
           else
             tags=--no-tags
             [ "$SOURCE_FETCH_TAGS" = true ] && tags=--tags
-            git fetch --quiet "$tags" --depth="$SOURCE_FETCH_DEPTH" origin "$SOURCE_SHA"
+            fetch "$tags" --depth="$SOURCE_FETCH_DEPTH" origin "$SOURCE_SHA"
           fi
-          git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
+          git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
       - name: Resolve the release version
         id: version
@@ -130,14 +139,23 @@ jobs:
           git init --quiet "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
           git remote add origin git@github.com:tickernelz/wardmote.git
+          fetch() {
+            attempt=1
+            while [ "$attempt" -le 3 ]; do
+              timeout 90 git fetch --quiet "$@" && return 0
+              echo "git fetch attempt $attempt of 3 failed or passed 90 s" >&2
+              attempt=$((attempt + 1))
+            done
+            return 1
+          }
           if [ "$SOURCE_FETCH_DEPTH" = 0 ]; then
-            git fetch --quiet --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+            fetch --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
           else
             tags=--no-tags
             [ "$SOURCE_FETCH_TAGS" = true ] && tags=--tags
-            git fetch --quiet "$tags" --depth="$SOURCE_FETCH_DEPTH" origin "$SOURCE_SHA"
+            fetch "$tags" --depth="$SOURCE_FETCH_DEPTH" origin "$SOURCE_SHA"
           fi
-          git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
+          git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -282,14 +300,23 @@ jobs:
           git init --quiet "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
           git remote add origin git@github.com:tickernelz/wardmote.git
+          fetch() {
+            attempt=1
+            while [ "$attempt" -le 3 ]; do
+              timeout 90 git fetch --quiet "$@" && return 0
+              echo "git fetch attempt $attempt of 3 failed or passed 90 s" >&2
+              attempt=$((attempt + 1))
+            done
+            return 1
+          }
           if [ "$SOURCE_FETCH_DEPTH" = 0 ]; then
-            git fetch --quiet --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+            fetch --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
           else
             tags=--no-tags
             [ "$SOURCE_FETCH_TAGS" = true ] && tags=--tags
-            git fetch --quiet "$tags" --depth="$SOURCE_FETCH_DEPTH" origin "$SOURCE_SHA"
+            fetch "$tags" --depth="$SOURCE_FETCH_DEPTH" origin "$SOURCE_SHA"
           fi
-          git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$SOURCE_SHA"
+          git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
       - name: Download the archives
         uses: actions/download-artifact@v7
