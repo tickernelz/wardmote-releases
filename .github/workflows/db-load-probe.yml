@@ -13,6 +13,11 @@ on:
         required: false
         type: string
         default: 64b9085a6f77b4b061d8e6b26b63f19d4fdf7050
+      filter:
+        description: Benchmark of database_load to run against the Node server
+        required: false
+        type: string
+        default: benchmark_database_load_of_a_served_instance
       native:
         description: Also measure the native server on the same runner
         required: false
@@ -134,6 +139,7 @@ jobs:
       - name: Measure
         env:
           NATIVE: ${{ inputs.native }}
+          FILTER: ${{ inputs.filter }}
         run: |
           board="$RUNNER_TEMP/board"
           mkdir -p "$board/assets"
@@ -143,7 +149,7 @@ jobs:
           run() { cargo test --release --locked -p wardmote --test database_load -- --ignored --nocapture --test-threads=1 "$@"; }
           status=0
           echo "SIDE node"
-          WARDMOTE_LOAD_NODE_SERVER="$RUNNER_TEMP/baseline/server/dist/index.js" run benchmark_database_load_of_a_served_instance || status=$?
+          WARDMOTE_LOAD_NODE_SERVER="$RUNNER_TEMP/baseline/server/dist/index.js" run "$FILTER" || status=$?
           if [ "$NATIVE" = true ]; then
             echo "SIDE native"
             run benchmark_database_load || status=$?
