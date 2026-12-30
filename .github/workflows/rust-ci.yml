@@ -2855,7 +2855,7 @@ jobs:
     permissions:
       contents: read
       actions: write
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       CARGO_PROFILE_DEV_OPT_LEVEL: "1"
       CARGO_PROFILE_TEST_OPT_LEVEL: "1"
@@ -2928,6 +2928,36 @@ jobs:
           cargo fetch --locked --manifest-path packages/wardmote-runner/runner/Cargo.toml
       - name: Run the runner workspace tests
         run: python3 .github/scripts/cargo-workspace-test-report.py --manifest packages/wardmote-runner/runner/Cargo.toml --out .ci-handoff/cargo-runner/cargo-test.json
+      - name: Install PostgreSQL server binaries
+        run: |
+          pg_bin="$(find /usr/lib/postgresql -path '*/bin/initdb' -type f 2>/dev/null | sort -V | tail -n 1 | xargs -r dirname || true)"
+          if [ -z "$pg_bin" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq postgresql
+            pg_bin="$(find /usr/lib/postgresql -path '*/bin/initdb' -type f 2>/dev/null | sort -V | tail -n 1 | xargs -r dirname)"
+          fi
+          test -n "$pg_bin"
+          printf '%s\n' "$pg_bin" >> "$GITHUB_PATH"
+          "$pg_bin/initdb" --version
+          "$pg_bin/postgres" --version
+      - name: Run the controller tests that need a built runner
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: "0"
+          CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+          WARDMOTE_RUNNER_BIN_DIR: ${{ github.workspace }}/packages/wardmote-runner/runner/target/debug
+        run: |
+          if ! grep -q -e '"--ignored"' .github/scripts/cargo-workspace-test-report.py; then
+            echo "this commit has no controller tests that need a built runner"
+            exit 0
+          fi
+          toolchain="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$toolchain"
+          rustup toolchain install "$toolchain" --profile minimal
+          export RUSTUP_TOOLCHAIN="$toolchain"
+          cargo fetch --locked
+          python3 .github/scripts/cargo-workspace-test-report.py --manifest Cargo.toml --cargo-arg=--no-default-features --ignored \
+            --select '[{"package":"wm-runtime","units":"retained_turn_process_smoke","tests":["runnerd_process"]}]' \
+            --out .ci-handoff/cargo-runner/controller/cargo-test.json
       - name: Hand the raw test report to the report job
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
@@ -3130,9 +3160,21 @@ jobs:
                   missing.extend(f"no result from Rust tests ({part['shard']}): {package}::{name}" for package, name in sorted(planned - reported))
                   if entry["units"] and not any(package == entry["package"] for package, _ in reported - planned):
                       missing.append(f"no result from Rust tests ({part['shard']}): unit tests of {entry['package']}")
-          runner = handoff / "cargo-test-report-runner" / "cargo-test.json"
-          if runner.is_file():
-              targets.extend(json.loads(runner.read_text())["targets"])
+          for runner in ("cargo-test.json", "controller/cargo-test.json"):
+              report = handoff / "cargo-test-report-runner" / runner
+              if report.is_file():
+                  targets.extend(json.loads(report.read_text())["targets"])
+          ran = {
+              (target["package"], target["target"], event["name"])
+              for target in targets
+              for event in target["events"]
+              if event.get("event") in ("ok", "failed")
+          }
+          for target in targets:
+              target["events"] = [
+                  event for event in target["events"]
+                  if event.get("event") in ("ok", "failed") or (target["package"], target["target"], event.get("name")) not in ran
+              ]
           single.write_text(json.dumps({"targets": targets}))
           print(f"merged {len(targets)} test targets")
           for line in missing:
