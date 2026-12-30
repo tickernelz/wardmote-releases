@@ -2243,6 +2243,7 @@ jobs:
         run: |
           status=0
           for manifest in Cargo.toml packages/wardmote-runner/runner/Cargo.toml; do
+            [ -f "$manifest" ] || continue
             echo "::group::cargo deny $manifest"
             cargo deny --manifest-path "$manifest" --locked check --show-stats advisories licenses bans sources || status=1
             echo "::endgroup::"
@@ -2254,6 +2255,7 @@ jobs:
           database="$(find "$HOME/.cargo/advisory-dbs" -type d -name crates | head -n 1)"
           echo "advisories in the database: $(find "$database" -name 'RUSTSEC-*.md' | wc -l)"
           for manifest in Cargo.toml packages/wardmote-runner/runner/Cargo.toml; do
+            [ -f "$manifest" ] || continue
             echo "$manifest: $(cargo metadata --locked --format-version 1 --manifest-path "$manifest" | jq '.packages | length') packages"
             cargo deny --manifest-path "$manifest" --locked list --layout license --format json | jq -r '.licenses[] | "license in use: \(.[0]) (\(.[1] | length) packages)"'
           done
@@ -2381,7 +2383,7 @@ jobs:
       - name: Check the workspace
         id: cargo-check
         if: ${{ inputs.lane != 'affected' }}
-        run: cargo check --workspace --all-targets --locked --offline --no-default-features
+        run: cargo check --workspace --all-targets --keep-going --locked --offline --no-default-features
       - name: Run clippy when the pinned toolchain provides it
         id: cargo-clippy
         env:
@@ -2390,9 +2392,9 @@ jobs:
         run: |
           read -ra scope <<< "$SCOPE"
           if cargo clippy --version >/dev/null 2>&1; then
-            cargo clippy "${scope[@]}" --all-targets --locked --offline --no-default-features
+            cargo clippy "${scope[@]}" --all-targets --keep-going --locked --offline --no-default-features
           elif [ "$LANE" = affected ]; then
-            cargo check "${scope[@]}" --all-targets --locked --offline --no-default-features
+            cargo check "${scope[@]}" --all-targets --keep-going --locked --offline --no-default-features
           else
             printf 'clippy is unavailable on the pinned toolchain; skipping\n'
           fi
@@ -3793,7 +3795,6 @@ jobs:
             --version "0.0.0-ci.${GITHUB_RUN_ID}" \
             --commit "$SOURCE_SHA" \
             --ui-dist ui/dist \
-            --provider-pack \
             --out "$RUNNER_TEMP/native-release" | tee "$RUNNER_TEMP/native-build.txt"
           cp "$RUNNER_TEMP/native-build.txt" "$RUNNER_TEMP/native-report.txt"
       - name: Run the distribution script tests

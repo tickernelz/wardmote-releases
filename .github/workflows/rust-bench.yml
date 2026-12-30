@@ -174,7 +174,7 @@ jobs:
         run: |
           printf %s "$BENCH_PACKAGE" | grep -Eqx '[A-Za-z0-9_-]+'
           printf %s "$BENCH_TARGET" | grep -Eqx '[A-Za-z0-9_-]+'
-          printf %s "$BENCH_FILTER" | grep -Eqx '[A-Za-z0-9_:]*'
+          printf '%s\n' "$BENCH_FILTER" | grep -Eqx '[A-Za-z0-9_:]*'
           board="$RUNNER_TEMP/board"
           mkdir -p "$board/assets"
           printf '<!doctype html><script type="module" src="/assets/index.js"></script>\n' >"$board/index.html"

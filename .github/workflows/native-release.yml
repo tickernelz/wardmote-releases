@@ -106,10 +106,8 @@ jobs:
         include:
           - target: x86_64-linux
             runner: ubuntu-latest
-            provider_pack: true
           - target: aarch64-linux
             runner: ubuntu-24.04-arm
-            provider_pack: false
     permissions:
       contents: read
       id-token: write
@@ -241,13 +239,10 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.gate.outputs.version }}
           RELEASE_SHA: ${{ inputs.sha }}
-          PROVIDER_PACK: ${{ matrix.provider_pack }}
         run: |
           mkdir -p "$RUNNER_TEMP/native-release"
-          pack=""
-          if [ "$PROVIDER_PACK" = true ]; then pack="--provider-pack"; fi
           bash scripts/build-native-release.sh --version "$RELEASE_VERSION" --commit "$RELEASE_SHA" \
-            --out "$RUNNER_TEMP/native-release" $pack | tee "$RUNNER_TEMP/native-build.txt"
+            --out "$RUNNER_TEMP/native-release" | tee "$RUNNER_TEMP/native-build.txt"
       - name: Install with no Node on PATH, serve, upgrade and roll back
         if: ${{ matrix.target == 'x86_64-linux' }}
         run: |
