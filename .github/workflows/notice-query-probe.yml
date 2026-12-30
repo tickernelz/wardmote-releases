@@ -1,0 +1,88 @@
+name: Notice query probe
+run-name: Notice query probe ${{ inputs.ref }} @ ${{ inputs.sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        required: true
+        type: string
+      sha:
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: notice-query-probe-${{ inputs.ref }}
+defaults:
+  run:
+    shell: bash
+jobs:
+  probe:
+    name: Compare the notice query forms on PostgreSQL 18
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the source
+        timeout-minutes: 10
+        env:
+          SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          SOURCE_SHA: ${{ inputs.sha }}
+          SOURCE_FETCH_DEPTH: "1"
+          SOURCE_FETCH_TAGS: "false"
+        run: |
+          if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
+            echo "the sha input must be a full 40-character commit sha"
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/source-deploy-key"
+          known_hosts="$RUNNER_TEMP/source-known-hosts"
+          trap 'rm -f "$key"' EXIT
+          printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
+          printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+          git init --quiet "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git remote add origin git@github.com:tickernelz/wardmote.git
+          fetch() {
+            attempt=1
+            while [ "$attempt" -le 3 ]; do
+              timeout 90 git fetch --quiet "$@" && return 0
+              echo "git fetch attempt $attempt of 3 failed or passed 90 s" >&2
+              attempt=$((attempt + 1))
+            done
+            return 1
+          }
+          if [ "$SOURCE_FETCH_DEPTH" = 0 ]; then
+            fetch --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+          else
+            tags=--no-tags
+            [ "$SOURCE_FETCH_TAGS" = true ] && tags=--tags
+            fetch "$tags" --depth="$SOURCE_FETCH_DEPTH" origin "$SOURCE_SHA"
+          fi
+          git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
+          git checkout --quiet --detach "$SOURCE_SHA"
+      - name: Install PostgreSQL 18
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-18 >/dev/null
+          /usr/lib/postgresql/18/bin/postgres --version
+      - name: Seed and compare
+        run: |
+          bin=/usr/lib/postgresql/18/bin
+          data="$RUNNER_TEMP/notice"
+          sock="$RUNNER_TEMP/s"
+          mkdir -p "$sock"
+          "$bin/initdb" -D "$data" -A trust -U postgres --no-locale -E UTF8 >/dev/null
+          "$bin/pg_ctl" -D "$data" -w -l "$RUNNER_TEMP/notice.log" -o "-c listen_addresses= -k $sock -p 54999 -c shared_buffers=128MB -c work_mem=4MB -c max_wal_size=4GB" start >/dev/null
+          export PGHOST="$sock" PGPORT=54999 PGUSER=postgres
+          psql -qAt -c "create database w"
+          for file in packages/db/src/migrations/*.sql; do
+            psql -qAt -d w -f "$file" >/dev/null 2>>"$RUNNER_TEMP/migrate.err" || true
+          done
+          grep -h ERROR "$RUNNER_TEMP/migrate.err" | sed 's/.*ERROR/ERROR/' | sort | uniq -c || true
+          files=crates/wardmote/tests/serve_world
+          psql -qAt -d w -v inbound=11363 -v comments=113050 -v wakes=81010 -v actions=49819 -f "$files/notice_seed.sql"
+          psql -qAt -d w -f "$files/notice_run.sql"
