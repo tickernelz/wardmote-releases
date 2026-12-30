@@ -1,0 +1,130 @@
+name: Database load probe
+run-name: Database load probe ${{ inputs.ref }} @ ${{ inputs.sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        required: true
+        type: string
+      sha:
+        required: true
+        type: string
+      baseline:
+        required: false
+        type: string
+        default: 64b9085a6f77b4b061d8e6b26b63f19d4fdf7050
+      native:
+        description: Also measure the native server on the same runner
+        required: false
+        type: string
+        default: "false"
+permissions:
+  contents: read
+concurrency:
+  group: db-load-probe-${{ inputs.ref }}
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+defaults:
+  run:
+    shell: bash
+jobs:
+  probe:
+    name: Measure the database load of the Node server
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out the source
+        timeout-minutes: 10
+        env:
+          SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          SOURCE_SHA: ${{ inputs.sha }}
+          SOURCE_FETCH_DEPTH: "0"
+          SOURCE_FETCH_TAGS: "false"
+        run: |
+          if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
+            echo "the sha input must be a full 40-character commit sha"
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/source-deploy-key"
+          known_hosts="$RUNNER_TEMP/source-known-hosts"
+          trap 'rm -f "$key"' EXIT
+          printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
+          printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+          git init --quiet "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git remote add origin git@github.com:tickernelz/wardmote.git
+          fetch() {
+            attempt=1
+            while [ "$attempt" -le 3 ]; do
+              timeout 90 git fetch --quiet "$@" && return 0
+              echo "git fetch attempt $attempt of 3 failed or passed 90 s" >&2
+              attempt=$((attempt + 1))
+            done
+            return 1
+          }
+          if [ "$SOURCE_FETCH_DEPTH" = 0 ]; then
+            fetch --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+          else
+            tags=--no-tags
+            [ "$SOURCE_FETCH_TAGS" = true ] && tags=--tags
+            fetch "$tags" --depth="$SOURCE_FETCH_DEPTH" origin "$SOURCE_SHA"
+          fi
+          git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
+          git checkout --quiet --detach "$SOURCE_SHA"
+      - name: Free runner disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+      - name: Prepare the pinned baseline checkout
+        env:
+          BASELINE_SHA: ${{ inputs.baseline }}
+        run: |
+          [[ "$BASELINE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git worktree add --detach "$RUNNER_TEMP/baseline" "$BASELINE_SHA"
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: ${{ runner.temp }}/baseline/.nvmrc
+          package-manager-cache: false
+      - name: Restore the baseline build
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ runner.temp }}/baseline/node_modules
+            ${{ runner.temp }}/baseline/cli/node_modules
+            ${{ runner.temp }}/baseline/server/node_modules
+            ${{ runner.temp }}/baseline/ui/node_modules
+            ${{ runner.temp }}/baseline/packages/*/node_modules
+            ${{ runner.temp }}/baseline/packages/*/*/node_modules
+            ${{ runner.temp }}/baseline/packages/plugins/*/*/node_modules
+            ${{ runner.temp }}/baseline/server/dist
+            ${{ runner.temp }}/baseline/server/ui-dist
+            ${{ runner.temp }}/baseline/ui/dist
+            ${{ runner.temp }}/baseline/packages/*/dist
+            ${{ runner.temp }}/baseline/packages/*/*/dist
+          key: rust-perf-v2-${{ runner.os }}-baseline-tree-${{ inputs.baseline }}
+          fail-on-cache-miss: true
+      - name: Set up the pinned Rust toolchain
+        run: |
+          toolchain="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)"
+          rustup toolchain install "$toolchain" --profile minimal
+          rustup default "$toolchain"
+      - name: Measure
+        env:
+          NATIVE: ${{ inputs.native }}
+        run: |
+          board="$RUNNER_TEMP/board"
+          mkdir -p "$board/assets"
+          printf '<!doctype html><script type="module" src="/assets/index.js"></script>\n' >"$board/index.html"
+          printf 'export {};\n' >"$board/assets/index.js"
+          export WARDMOTE_UI_DIST="$board"
+          run() { cargo test --release --locked -p wardmote --test database_load -- --ignored --nocapture --test-threads=1 benchmark_database_load; }
+          status=0
+          echo "SIDE node"
+          WARDMOTE_LOAD_NODE_SERVER="$RUNNER_TEMP/baseline/server/dist/index.js" run || status=$?
+          if [ "$NATIVE" = true ]; then
+            echo "SIDE native"
+            run || status=$?
+          fi
+          exit "$status"
