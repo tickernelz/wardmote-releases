@@ -140,12 +140,12 @@ jobs:
           printf '<!doctype html><script type="module" src="/assets/index.js"></script>\n' >"$board/index.html"
           printf 'export {};\n' >"$board/assets/index.js"
           export WARDMOTE_UI_DIST="$board"
-          run() { cargo test --release --locked -p wardmote --test database_load -- --ignored --nocapture --test-threads=1 benchmark_database_load; }
+          run() { cargo test --release --locked -p wardmote --test database_load -- --ignored --nocapture --test-threads=1 "$@"; }
           status=0
           echo "SIDE node"
-          WARDMOTE_LOAD_NODE_SERVER="$RUNNER_TEMP/baseline/server/dist/index.js" run || status=$?
+          WARDMOTE_LOAD_NODE_SERVER="$RUNNER_TEMP/baseline/server/dist/index.js" run benchmark_database_load_of_a_served_instance || status=$?
           if [ "$NATIVE" = true ]; then
             echo "SIDE native"
-            run || status=$?
+            run benchmark_database_load || status=$?
           fi
           exit "$status"
