@@ -105,6 +105,27 @@ jobs:
             ${{ runner.temp }}/baseline/packages/*/*/dist
           key: rust-perf-v2-${{ runner.os }}-baseline-tree-${{ inputs.baseline }}
           fail-on-cache-miss: true
+      - name: Use the published exports of the built packages
+        run: |
+          cd "$RUNNER_TEMP/baseline"
+          node - <<'JS'
+          const fs = require("node:fs");
+          const { execFileSync } = require("node:child_process");
+          const files = execFileSync("git", ["ls-files", "server/package.json", "packages/**/package.json"], { encoding: "utf8" }).trim().split("\n");
+          let changed = 0;
+          for (const file of files) {
+            const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+            const { exports, main } = manifest.publishConfig ?? {};
+            if (!exports) continue;
+            manifest.exports = exports;
+            if (main) manifest.main = main;
+            fs.writeFileSync(file, JSON.stringify(manifest, null, 2));
+            changed += 1;
+          }
+          console.log(`published exports applied to ${changed} packages`);
+          JS
+          cd server
+          node --input-type=module -e 'await import("@tickernelz/wardmote-shared"); await import("@tickernelz/wardmote-db"); console.log("imports resolve")'
       - name: Set up the pinned Rust toolchain
         run: |
           toolchain="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)"
