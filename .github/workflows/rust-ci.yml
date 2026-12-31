@@ -871,11 +871,13 @@ jobs:
       - name: Run the plugin and adapter UI Vitest suites
         if: ${{ !cancelled() }}
         run: |
-          pnpm --filter @tickernelz/wardmote-plugin-sdk ensure-build-deps
-          for package in createos kubernetes; do
-            (cd "packages/plugins/sandbox-providers/$package" && pnpm install --ignore-workspace --lockfile=false --ignore-scripts --config.strict-dep-builds=false)
-          done
-          node scripts/link-plugin-dev-sdk.mjs
+          if [ -d packages/plugins ]; then
+            pnpm --filter @tickernelz/wardmote-plugin-sdk ensure-build-deps
+            for package in createos kubernetes; do
+              (cd "packages/plugins/sandbox-providers/$package" && pnpm install --ignore-workspace --lockfile=false --ignore-scripts --config.strict-dep-builds=false)
+            done
+            node scripts/link-plugin-dev-sdk.mjs
+          fi
           mapfile -t files < <(git ls-files -- 'packages/plugins/**/*.test.ts' 'packages/plugins/**/*.spec.ts' 'packages/adapters/*/src/ui/*.test.ts' ':!packages/plugins/sdk/**')
           echo "plugin files=${#files[@]}"
           test "${#files[@]}" -gt 0
@@ -2597,6 +2599,7 @@ jobs:
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
       RUST_TEST_PART: ${{ matrix.part }}
       RUST_TEST_SELECT: ${{ toJSON(matrix.select) }}
+      RUST_TEST_SECONDS: ${{ matrix.seconds }}
     steps:
       - name: Reserve the fixed service ports outside the ephemeral range
         run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=42000-42999,52000-52999
