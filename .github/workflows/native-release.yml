@@ -404,6 +404,7 @@ jobs:
           bash scripts/native-release-gate.sh require-main-ancestor "$RELEASE_SHA"
           bash scripts/native-release-gate.sh require-green-ci "$GITHUB_REPOSITORY" "$RELEASE_SHA"
           bash scripts/native-release-gate.sh require-notes "$RELEASE_TAG"
+          bash scripts/native-release-gate.sh require-node-migrations
       - name: Seal what a stopped step left
         if: always()
         shell: bash
@@ -428,7 +429,7 @@ jobs:
       matrix:
         include:
           - target: x86_64-linux
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
           - target: aarch64-linux
             runner: ubuntu-24.04-arm
     permissions:
@@ -510,7 +511,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
@@ -536,7 +536,7 @@ jobs:
           CI_SEALED_STEP: Run the root postinstall over the restored node_modules
         run: pnpm run --if-present postinstall
       - name: Save node_modules
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: |
@@ -544,15 +544,14 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
       - name: Prune the pnpm store to this lockfile
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         env:
           CI_SEALED_STEP: Prune the pnpm store to this lockfile
         run: pnpm store prune
       - name: Save pnpm store
-        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
+        if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.store.outputs.path }}
@@ -622,14 +621,128 @@ jobs:
           path: ${{ runner.temp }}/sealed-logs/*.gpg
           if-no-files-found: error
           retention-days: 14
+  npm:
+    name: Pack for npm and try the packages
+    needs:
+      - gate
+      - build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - *step-shell
+      - name: Check out the source
+        timeout-minutes: 10
+        env:
+          SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          SOURCE_SHA: ${{ inputs.sha }}
+          SOURCE_FETCH_DEPTH: "1"
+          SOURCE_FETCH_TAGS: "false"
+          CI_SEALED_STEP: Check out the source
+        run: |
+          if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
+            echo "the sha input must be a full 40-character commit sha"
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/source-deploy-key"
+          known_hosts="$RUNNER_TEMP/source-known-hosts"
+          trap 'rm -f "$key"' EXIT
+          printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
+          printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+          git init --quiet "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git remote add origin git@github.com:tickernelz/wardmote.git
+          fetch() {
+            attempt=1
+            while [ "$attempt" -le 3 ]; do
+              timeout 90 git fetch --quiet "$@" && return 0
+              echo "git fetch attempt $attempt of 3 failed or passed 90 s" >&2
+              attempt=$((attempt + 1))
+            done
+            return 1
+          }
+          if [ "$SOURCE_FETCH_DEPTH" = 0 ]; then
+            fetch --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+          else
+            tags=--no-tags
+            [ "$SOURCE_FETCH_TAGS" = true ] && tags=--tags
+            fetch "$tags" --depth="$SOURCE_FETCH_DEPTH" origin "$SOURCE_SHA"
+          fi
+          git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
+          git checkout --quiet --detach "$SOURCE_SHA"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Download the archives
+        uses: actions/download-artifact@v7
+        with:
+          pattern: native-release-*
+          path: ${{ runner.temp }}/sealed-downloads/1
+          merge-multiple: true
+      - name: Download the archives (open)
+        shell: bash
+        env:
+          CI_SEALED_STEP: Download the archives (open)
+          CI_SEALED_FROM: ${{ runner.temp }}/sealed-downloads/1
+          CI_SEALED_INTO: ${{ runner.temp }}/assets
+          CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
+          CI_SEALED_MAY_BE_EMPTY: 'true'
+        run: ci-sealed --unseal-artifact
+      - name: Pack
+        env:
+          CI_SEALED_STEP: Pack
+        run: node scripts/npm-release.mjs pack --out "$RUNNER_TEMP/npm" "$RUNNER_TEMP"/assets/native-release/*.tar.gz
+      - name: Upload the packages (seal)
+        shell: bash
+        env:
+          CI_SEALED_STEP: Upload the packages (seal)
+          CI_SEALED_ARTIFACT: npm-1.tar.gz.gpg
+          CI_SEALED_ROOT: ${{ runner.temp }}/npm
+          CI_SEALED_PATHS: ${{ runner.temp }}/npm/*.tgz
+          CI_SEALED_HANDOVER: 'true'
+          CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
+        run: ci-sealed --seal-artifact
+      - name: Upload the packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: npm-packages
+          path: ${{ runner.temp }}/sealed-artifacts/npm-1.tar.gz.gpg
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+      - name: Install the packages, and refuse them in the update of the Node version
+        env:
+          CI_SEALED_STEP: Install the packages, and refuse them in the update of the Node version
+        run: bash scripts/native-distribution-smoke.sh npm-packages --archive "$(ls "$RUNNER_TEMP"/assets/native-release/*-x86_64-linux.tar.gz)" --packages "$RUNNER_TEMP/npm"
+      - name: Print what a publication would do
+        env:
+          CI_SEALED_STEP: Print what a publication would do
+        run: node scripts/npm-release.mjs publish --dir "$RUNNER_TEMP/npm"
+      - name: Seal what a stopped step left
+        if: always()
+        shell: bash
+        env:
+          CI_SEALED_STEP: Seal what a stopped step left
+        run: ci-sealed --seal-pending
+      - name: Upload the step output
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sealed-logs-${{ github.job }}-${{ strategy.job-index }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sealed-logs/*.gpg
+          if-no-files-found: error
+          retention-days: 14
   publish:
     name: Publish the release
     if: ${{ inputs.publish }}
     needs:
       - gate
       - build
+      - npm
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 90
     permissions:
       contents: write
     steps:
@@ -690,16 +803,38 @@ jobs:
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
           CI_SEALED_MAY_BE_EMPTY: 'true'
         run: ci-sealed --unseal-artifact
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Download the npm packages
+        uses: actions/download-artifact@v7
+        with:
+          name: npm-packages
+          path: ${{ runner.temp }}/sealed-downloads/2
+      - name: Download the npm packages (open)
+        shell: bash
+        env:
+          CI_SEALED_STEP: Download the npm packages (open)
+          CI_SEALED_FROM: ${{ runner.temp }}/sealed-downloads/2
+          CI_SEALED_INTO: ${{ runner.temp }}/npm
+          CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
+        run: ci-sealed --unseal-artifact
+      - name: Publish on npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          CI_SEALED_STEP: Publish on npm
+        run: node scripts/npm-release.mjs publish --dir "$RUNNER_TEMP/npm" --publish true
       - name: Create the release
         env:
           RELEASE_TAG: ${{ inputs.tag }}
           GH_TOKEN: ${{ github.token }}
           CI_SEALED_STEP: Create the release
         run: |
-          cd "$RUNNER_TEMP/assets"
+          cd "$RUNNER_TEMP/assets/native-release"
           cat ./*.tar.gz.sha256 > SHA256SUMS
           sha256sum -c SHA256SUMS
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TAG" \
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TAG" --latest=false \
             --notes-file "$GITHUB_WORKSPACE/releases/$RELEASE_TAG.md" \
             ./*.tar.gz ./*.tar.gz.sha256 SHA256SUMS
       - name: Seal what a stopped step left
