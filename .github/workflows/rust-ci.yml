@@ -319,6 +319,9 @@ jobs:
               fi
               count=$((count + 1))
             done < <(find "$from" -type f -name '*.gpg' -print0 2>/dev/null | sort -z)
+            if [ "$count" = 0 ] && [ "${CI_SEALED_OTHER_RUN:-}" = true ] && [ -n "$(find "$from" -type f -print -quit 2>/dev/null)" ]; then
+              (umask 022 && mkdir -p -- "$into" && cp -R -- "$from/." "$into/") 2>>"$log" && count=1
+            fi
             rm -rf -- "$from"
             seal_pending
             [ "$count" -gt 0 ] || die "there is nothing to read"
@@ -969,7 +972,7 @@ jobs:
         shell: bash
         env:
           CI_SEALED_STEP: Upload the test reports (seal)
-          CI_SEALED_ARTIFACT: ui-tests-1.tar.gz.gpg
+          CI_SEALED_ARTIFACT: ui-tests-1-${{ strategy.job-index }}.tar.gz.gpg
           CI_SEALED_ROOT: ${{ runner.temp }}/test-reports
           CI_SEALED_PATHS: ${{ runner.temp }}/test-reports/
         run: ci-sealed --seal-artifact
@@ -978,7 +981,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-ui-tests-${{ matrix.shard_index }}
-          path: ${{ runner.temp }}/sealed-artifacts/ui-tests-1.tar.gz.gpg
+          path: ${{ runner.temp }}/sealed-artifacts/ui-tests-1-${{ strategy.job-index }}.tar.gz.gpg
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
@@ -2063,7 +2066,7 @@ jobs:
         shell: bash
         env:
           CI_SEALED_STEP: Upload the test reports (seal)
-          CI_SEALED_ARTIFACT: e2e-1.tar.gz.gpg
+          CI_SEALED_ARTIFACT: e2e-1-${{ strategy.job-index }}.tar.gz.gpg
           CI_SEALED_ROOT: ${{ runner.temp }}/test-reports
           CI_SEALED_PATHS: ${{ runner.temp }}/test-reports/
         run: ci-sealed --seal-artifact
@@ -2072,7 +2075,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-e2e-${{ matrix.shard_index }}
-          path: ${{ runner.temp }}/sealed-artifacts/e2e-1.tar.gz.gpg
+          path: ${{ runner.temp }}/sealed-artifacts/e2e-1-${{ strategy.job-index }}.tar.gz.gpg
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
@@ -2081,7 +2084,7 @@ jobs:
         shell: bash
         env:
           CI_SEALED_STEP: Upload onboarding screenshots (seal)
-          CI_SEALED_ARTIFACT: e2e-2.tar.gz.gpg
+          CI_SEALED_ARTIFACT: e2e-2-${{ strategy.job-index }}.tar.gz.gpg
           CI_SEALED_ROOT: tests/e2e/test-results/onboarding-shots
           CI_SEALED_PATHS: tests/e2e/test-results/onboarding-shots/
         run: ci-sealed --seal-artifact
@@ -2090,7 +2093,7 @@ jobs:
         if: always()
         with:
           name: onboarding-shots-${{ matrix.shard_index }}
-          path: ${{ runner.temp }}/sealed-artifacts/e2e-2.tar.gz.gpg
+          path: ${{ runner.temp }}/sealed-artifacts/e2e-2-${{ strategy.job-index }}.tar.gz.gpg
           if-no-files-found: ignore
           retention-days: 14
           compression-level: 0
@@ -2099,7 +2102,7 @@ jobs:
         shell: bash
         env:
           CI_SEALED_STEP: Upload Playwright report (seal)
-          CI_SEALED_ARTIFACT: e2e-3.tar.gz.gpg
+          CI_SEALED_ARTIFACT: e2e-3-${{ strategy.job-index }}.tar.gz.gpg
           CI_SEALED_ROOT: tests/e2e
           CI_SEALED_PATHS: |
             tests/e2e/playwright-report/
@@ -2111,7 +2114,7 @@ jobs:
         with:
           name: playwright-report-${{ matrix.shard_index }}
           path: |-
-            ${{ runner.temp }}/sealed-artifacts/e2e-3.tar.gz.gpg
+            ${{ runner.temp }}/sealed-artifacts/e2e-3-${{ strategy.job-index }}.tar.gz.gpg
           retention-days: 7
           compression-level: 0
       - name: Seal what a stopped step left
@@ -3821,7 +3824,7 @@ jobs:
         shell: bash
         env:
           CI_SEALED_STEP: Hand the raw test report to the report job (seal)
-          CI_SEALED_ARTIFACT: test-1.tar.gz.gpg
+          CI_SEALED_ARTIFACT: test-1-${{ strategy.job-index }}.tar.gz.gpg
           CI_SEALED_ROOT: .ci-handoff/cargo-workspace-${{ matrix.part }}
           CI_SEALED_PATHS: .ci-handoff/cargo-workspace-${{ matrix.part }}/
           CI_SEALED_HANDOVER: 'true'
@@ -3832,7 +3835,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: cargo-test-report-workspace-${{ matrix.part }}
-          path: ${{ runner.temp }}/sealed-artifacts/test-1.tar.gz.gpg
+          path: ${{ runner.temp }}/sealed-artifacts/test-1-${{ strategy.job-index }}.tar.gz.gpg
           if-no-files-found: error
           retention-days: 1
           overwrite: true

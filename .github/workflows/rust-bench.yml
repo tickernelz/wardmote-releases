@@ -297,6 +297,9 @@ jobs:
               fi
               count=$((count + 1))
             done < <(find "$from" -type f -name '*.gpg' -print0 2>/dev/null | sort -z)
+            if [ "$count" = 0 ] && [ "${CI_SEALED_OTHER_RUN:-}" = true ] && [ -n "$(find "$from" -type f -print -quit 2>/dev/null)" ]; then
+              (umask 022 && mkdir -p -- "$into" && cp -R -- "$from/." "$into/") 2>>"$log" && count=1
+            fi
             rm -rf -- "$from"
             seal_pending
             [ "$count" -gt 0 ] || die "there is nothing to read"

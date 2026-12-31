@@ -33,7 +33,7 @@ concurrency:
   cancel-in-progress: false
 defaults:
   run:
-    shell: bash
+    shell: ci-sealed {0}
 jobs:
   acceptance:
     name: Row ${{ matrix.row }}
@@ -47,6 +47,294 @@ jobs:
       matrix:
         row: ${{ fromJSON(inputs.rows) }}
     steps:
+      - &step-shell
+        name: Install the step shell
+        shell: bash
+        env:
+          CI_SEALED_STEP: Install the step shell
+        run: |
+          sudo tee /usr/local/share/ci-sealed.asc >/dev/null <<'CI_SEALED_END'
+          -----BEGIN PGP PUBLIC KEY BLOCK-----
+
+          mQINBGs2MEABEADYpqSWlMIKqp1R3xcLfjpqTvNtiS1oK0aI4dK97irVtxY7ISu+
+          NVcJ69rAlp+Uc3mBki5wFyx43Y/OxPli6MTWe/jtoJ8wPGKXYklVyn8ZNIYh0Vsh
+          D8/PNes4P3oYFbmXFQswsjbnYLvS2dgulbOUkb++miORIgBrh5IF9dr13ZrbCCHU
+          tetnut39D0NjJF4KyfONW24brzLapOTdk5nwR4/fh8lVtjT8BepsODuVWzB7CdNg
+          AMPbVGLteTzLLVjZLpjVc1789S2s1f7Dx9RS7x+KHMq3mWg/6wRgdqY/I/DKAeq5
+          cnlPKAYOxiRDTniYv+i/3WWUfJrkepbm6ZzEh1fvwAaZAjCNGdxBZIFUUB1mkDKp
+          0r/8KRRcVzgfnE5N7S2RESExrJNpp8cnrw+TyAwU0hxe+Z9oxHJurHaspoG3qPH2
+          sjtDbzpL7sUywcmweGjtk2BLrSSHLG2GU8B/1aJwV7k8quIajBP2DK71ewTQYALc
+          NtuDLR39eJ8Rd4+AXKHJz91wZGAqCafh2L5lllwsu5b/osuwi5zix5YHWpmwU8rp
+          8zM7o1QMlFX857BpBgWHRlNP40h2Tf2G7IR24ANBgUB1AIJFwSf+c3NqaJbDNNFF
+          uGLKZAoSet8mheoSjhnm96Bi8q61b0tQAHCwTa8297NsdzFZh5h7AG11vwARAQAB
+          tA5jaSBzdGVwIG91dHB1dIkCUQQTAQoAOxYhBA60HAAGx1qxdLT9zUHI+XBCfRfE
+          BQJrNjBAAhsNBQsJCAcCAiICBhUKCQgLAgQWAgMBAh4HAheAAAoJEEHI+XBCfRfE
+          PecP/icfG9hTT+ZyeXcqYqiHeNQgnJu4T7h4qzTWbfiW5L/6XJV+HkhJ3JmLjGOw
+          wQvtj/IdVnESFkZIrFMT0MeO6jY7J02lhQo3b+JaZ3tp9Obv43PYG4lQn0UTQcK6
+          2O5ovUxChvXj14vk+l7i3Z6xjejXIfCLy6crDKqHzvfWfGvBSOBeeLg8j9CYTmQN
+          r4AFbO7BE5NkGSF6MWrYFqsUiDm1/x2kzm2pNLhx1sJlk/WvTKMpLRFKzYtMzx2M
+          fhdPZwlPfwN05zqtTEwoyj5oSlA9muFH6VdMVOnWgFJaYYFAo+pIr9f1PKz6WpYF
+          1KlbhGrl2E4D6BHqkKPQ8tjVcwHnmWRFc+MUD4S86Npwxj3//o/7yTIofTQCK65k
+          jX8npaQriLFEcir285joDfRCQpZ2CiwpnA4NysgimFYn3a3+7YF7fV/e2rqqCupc
+          01cyvua2dDy/OXz8QQZQQaicTcLv8ewsYCfc2NM21uZjreiR//38XjhZ3NC0ud9+
+          zSjrVweu95vb/H09FfsBLmoGyW9IgXTwVVLO47KtAblomTzlhFKyy+stolkw+G13
+          vYkln+XQAJlRc2TnfOk6v0RGCfxpo8c3yhtSsx51xIb9ZLKi/6JvSPxsLwgObSVH
+          pHFar9Kewd1YkL2qqZlP75F+vAISmCeY4PXun6JY2WC6Mgqe
+          =3pJn
+          -----END PGP PUBLIC KEY BLOCK-----
+          CI_SEALED_END
+          sudo tee /usr/local/bin/ci-sealed >/dev/null <<'CI_SEALED_END'
+          #!/usr/bin/env bash
+          set -uo pipefail
+          umask 077
+
+          temp="${RUNNER_TEMP:-}"
+          log_dir="$temp/sealed-logs"
+          artifact_dir="$temp/sealed-artifacts"
+          key_dir="$temp/sealed-keys"
+          public_key=/usr/local/share/ci-sealed.asc
+          passphrase="${CI_LOG_PASSPHRASE:-}"
+          unset CI_LOG_PASSPHRASE
+          label="${CI_SEALED_STEP:-step}"
+
+          die() {
+            printf '%s: stopped, %s\n' "$label" "$1"
+            exit 97
+          }
+
+          seal() {
+            gpg --homedir "$key_dir" --batch --yes --quiet --no-tty --trust-model always --recipient-file "$public_key" \
+              --encrypt "$@" 2>/dev/null
+          }
+
+          hand_over() {
+            gpg --homedir "$key_dir" --batch --yes --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 \
+              --trust-model always --recipient-file "$public_key" --encrypt --symmetric --cipher-algo AES256 \
+              "$@" 3<<<"$passphrase" 2>/dev/null
+          }
+
+          take_over() {
+            gpg --homedir "$key_dir" --batch --quiet --no-tty --pinentry-mode loopback --passphrase-fd 3 \
+              --decrypt "$@" 3<<<"$passphrase" 2>/dev/null
+          }
+
+          check_seal() {
+            local probe="$key_dir/probe.gpg"
+            printf 'probe' | seal --output "$probe" && [ -s "$probe" ] && ! grep -aq probe "$probe" || die "sealing does not work here"
+            rm -f -- "$probe"
+          }
+
+          check_hand_over() {
+            [ -n "$passphrase" ] || die "the passphrase is missing"
+            [ "$(printf 'probe' | hand_over | take_over)" = probe ] || die "handing over does not work here"
+          }
+
+          seal_file() {
+            seal --output "$1.gpg.part" "$1" && mv -f -- "$1.gpg.part" "$1.gpg" && rm -f -- "$1"
+          }
+
+          drop_plain() {
+            rm -f -- "$log_dir"/*.log "$log_dir"/*.summary.md "$log_dir"/*.part "$key_dir/outputs"
+            die "its output could not be sealed and was deleted"
+          }
+
+          seal_pending() {
+            local file
+            for file in "$log_dir"/*.log "$log_dir"/*.summary.md; do
+              [ -f "$file" ] || continue
+              if [ -s "$file" ]; then
+                seal_file "$file" || drop_plain
+              else
+                rm -f -- "$file"
+              fi
+            done
+          }
+
+          next_log() {
+            local count_file="$key_dir/count" count slug
+            count="$(cat "$count_file" 2>/dev/null || printf '0')"
+            count=$((count + 1))
+            printf '%s' "$count" >"$count_file" || die "its log could not be opened"
+            slug="$(printf '%s' "$label" | tr -cs 'A-Za-z0-9._-' '-' | cut -c1-60)"
+            printf '%s/%03d-%s.log\n' "$log_dir" "$count" "${slug%-}"
+          }
+
+          seal_text() {
+            local sealed
+            sealed="$(printf '%s' "$1" | hand_over | base64 -w0)" && [ -n "$sealed" ] || return 1
+            printf 'sealed:%s' "$sealed"
+          }
+
+          seal_matrix() {
+            local value="$1" paths path plain token
+            paths="$(jq -c '.include | to_entries[] | .key as $row | .value | keys_unsorted[]
+              | select(IN("part", "shard", "shard_index", "seconds") | not) | ["include", $row, .]' <<<"$value")" || return 1
+            while IFS= read -r path; do
+              [ -n "$path" ] || continue
+              plain="$(jq -r --argjson path "$path" 'getpath($path) | if type == "string" then . else tojson end' <<<"$value")" || return 1
+              token="$(seal_text "$plain")" || return 1
+              value="$(jq -c --argjson path "$path" --arg token "$token" 'setpath($path; $token)' <<<"$value")" || return 1
+            done <<<"$paths"
+            printf '%s' "$value"
+          }
+
+          publish_outputs() {
+            local from="$1" line name value
+            while IFS= read -r line || [ -n "$line" ]; do
+              [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_-]*)=(.*)$ ]] || die "an output has a form that cannot be sealed"
+              name="${BASH_REMATCH[1]}"
+              value="${BASH_REMATCH[2]}"
+              if [ -n "$value" ] && [[ " $CI_SEALED_OPEN_OUTPUTS " != *" $name "* ]]; then
+                if jq -e 'type == "object" and (.include | type) == "array"' <<<"$value" >/dev/null 2>&1; then
+                  value="$(seal_matrix "$value")" || die "an output could not be sealed"
+                else
+                  value="$(seal_text "$value")" || die "an output could not be sealed"
+                fi
+              fi
+              printf '%s=%s\n' "$name" "$value" >>"$GITHUB_OUTPUT"
+            done <"$from"
+            rm -f -- "$from"
+          }
+
+          unseal_environment() {
+            local name value token plain
+            while IFS= read -r name; do
+              value="${!name}"
+              [[ "$value" =~ (^|\")sealed:[A-Za-z0-9+/=]+ ]] || continue
+              check_hand_over
+              while [[ "$value" =~ \"?sealed:([A-Za-z0-9+/=]+)\"? ]]; do
+                token="${BASH_REMATCH[0]}"
+                plain="$(printf '%s' "${BASH_REMATCH[1]}" | base64 -d 2>/dev/null | take_over)" || die "a sealed value could not be read"
+                value="${value/"$token"/"$plain"}"
+              done
+              export "$name=$value"
+            done < <(compgen -e)
+          }
+
+          read_inputs() {
+            local pair value
+            for pair in ${CI_SEALED_INPUTS:-}; do
+              value="$(jq -er --arg name "${pair#*=}" '.inputs[$name] // ""' "$GITHUB_EVENT_PATH" 2>/dev/null)" || die "an input could not be read"
+              export "${pair%%=*}=$value"
+            done
+          }
+
+          run_step() {
+            local script="$1" log summary outputs status start
+            local -a changed=()
+            check_seal
+            read_inputs
+            unseal_environment
+            log="$(next_log)" || exit 97
+            summary="${log%.log}.summary.md"
+            : >"$summary" && printf '##[group]Run %s\n##[endgroup]\n' "$label" >"$log" || die "its log could not be opened"
+            if [ -n "${CI_SEALED_OPEN_OUTPUTS+set}" ]; then
+              check_hand_over
+              outputs="$key_dir/outputs"
+              : >"$outputs" || die "its outputs could not be kept back"
+              changed=(GITHUB_OUTPUT="$outputs")
+            fi
+            start=$SECONDS
+            env -u RUNNER_TRACKING_ID GITHUB_STEP_SUMMARY="$summary" "${changed[@]}" \
+              bash -c 'umask "$1"; exec bash --noprofile --norc -e -o pipefail "$2"' step 022 "$script" </dev/null >>"$log" 2>&1
+            status=$?
+            [ "$status" -eq 0 ] || printf '\n##[error]Process completed with exit code %d.\n' "$status" >>"$log"
+            seal_pending
+            [ -z "${outputs:-}" ] || publish_outputs "$outputs"
+            printf '%s: exit %d after %ds\n' "$label" "$status" "$((SECONDS - start))"
+            return "$status"
+          }
+
+          seal_artifact() {
+            local bundle="${CI_SEALED_ARTIFACT:?}" root="${CI_SEALED_ROOT:?}" line match relative log
+            local -a paths=()
+            root="${root/#\~\//$HOME/}"
+            [ -d "$root" ] || root="$(dirname "$root")"
+            while IFS= read -r line; do
+              line="${line#"${line%%[![:space:]]*}"}"
+              line="${line%"${line##*[![:space:]]}"}"
+              [ -n "$line" ] || continue
+              line="${line/#\~\//$HOME/}"
+              while IFS= read -r match; do
+                [ -e "$match" ] || continue
+                relative="$(realpath -s --relative-to="$root" -- "$match")" || die "a path could not be sealed"
+                case "$relative" in ..|../*) die "a path lies outside the sealed folder" ;; esac
+                paths+=("$relative")
+              done < <(compgen -G "$line" || true)
+            done <<<"${CI_SEALED_PATHS:?}"
+            if [ "${#paths[@]}" -eq 0 ]; then
+              printf '%s: nothing to seal\n' "$label"
+              return 0
+            fi
+            local lock=seal
+            check_seal
+            if [ "${CI_SEALED_HANDOVER:-}" = true ]; then
+              check_hand_over
+              lock=hand_over
+            fi
+            log="$(next_log)" || exit 97
+            if ! tar -C "$root" -cf - -- "${paths[@]}" 2>"$log" | gzip -1 | "$lock" --compress-algo none --output "$artifact_dir/$bundle.part"; then
+              rm -f -- "$artifact_dir/$bundle.part"
+              seal_pending
+              die "the files could not be sealed"
+            fi
+            mv -f -- "$artifact_dir/$bundle.part" "$artifact_dir/$bundle" || die "the files could not be sealed"
+            seal_pending
+            printf '%s: sealed\n' "$label"
+          }
+
+          unseal_artifact() {
+            local from="${CI_SEALED_FROM:?}" into="${CI_SEALED_INTO:?}" file folder log count=0
+            check_seal
+            check_hand_over
+            log="$(next_log)" || exit 97
+            while IFS= read -r -d '' file; do
+              folder="$into/$(dirname -- "${file#"$from"/}")"
+              if ! (umask 022 && mkdir -p -- "$folder") 2>>"$log" || ! take_over "$file" | tar -xzf - --no-same-owner -C "$folder" 2>>"$log"; then
+                seal_pending
+                die "the files could not be read"
+              fi
+              count=$((count + 1))
+            done < <(find "$from" -type f -name '*.gpg' -print0 2>/dev/null | sort -z)
+            if [ "$count" = 0 ] && [ "${CI_SEALED_OTHER_RUN:-}" = true ] && [ -n "$(find "$from" -type f -print -quit 2>/dev/null)" ]; then
+              (umask 022 && mkdir -p -- "$into" && cp -R -- "$from/." "$into/") 2>>"$log" && count=1
+            fi
+            rm -rf -- "$from"
+            seal_pending
+            [ "$count" -gt 0 ] || die "there is nothing to read"
+            printf '%s: read\n' "$label"
+          }
+
+          [ -n "$temp" ] || die "RUNNER_TEMP is empty"
+          [ -s "$public_key" ] || die "the public key is missing"
+          for tool in gpg jq base64 tar gzip; do
+            command -v "$tool" >/dev/null 2>&1 || die "$tool is missing"
+          done
+          mkdir -p -- "$log_dir" "$artifact_dir" "$key_dir" || die "its folders could not be made"
+
+          case "${1:-}" in
+            --check)
+              check_seal
+              printf 'runner=%s\njob=%s\nattempt=%s\n' "${RUNNER_NAME:-}" "${GITHUB_JOB:-}" "${GITHUB_RUN_ATTEMPT:-}" >"$log_dir/000-job.log"
+              seal_pending
+              printf '%s: ready\n' "$label"
+              ;;
+            --seal-pending)
+              for file in "$log_dir"/*.log; do
+                [ -f "$file" ] && printf '\n##[error]The step was stopped before it ended.\n' >>"$file"
+              done
+              seal_pending
+              printf '%s: done\n' "$label"
+              ;;
+            --seal-artifact) seal_artifact ;;
+            --unseal-artifact) unseal_artifact ;;
+            "" | -*) die "the call is wrong" ;;
+            *) run_step "$1" ;;
+          esac
+          CI_SEALED_END
+          sudo chmod 644 /usr/local/share/ci-sealed.asc
+          sudo chmod 755 /usr/local/bin/ci-sealed
+          ci-sealed --check
       - name: Check out the source
         timeout-minutes: 10
         env:
@@ -54,6 +342,7 @@ jobs:
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "1"
           SOURCE_FETCH_TAGS: "false"
+          CI_SEALED_STEP: Check out the source
         run: |
           if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
             echo "the sha input must be a full 40-character commit sha"
@@ -98,12 +387,22 @@ jobs:
           name: native-release-x86_64-linux
           run-id: ${{ inputs.archive_run }}
           github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/native
+          path: ${{ runner.temp }}/sealed-downloads/1
+      - name: Download the native release archive (open)
+        shell: bash
+        env:
+          CI_SEALED_STEP: Download the native release archive (open)
+          CI_SEALED_FROM: ${{ runner.temp }}/sealed-downloads/1
+          CI_SEALED_INTO: ${{ runner.temp }}/native
+          CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
+          CI_SEALED_OTHER_RUN: 'true'
+        run: ci-sealed --unseal-artifact
       - name: Name the commit the archive was built from
         env:
           GH_TOKEN: ${{ github.token }}
           ARCHIVE_RUN: ${{ inputs.archive_run }}
           ROW: ${{ matrix.row }}
+          CI_SEALED_STEP: Name the commit the archive was built from
         run: |
           {
             echo "### Installed acceptance, row $ROW"
@@ -114,23 +413,50 @@ jobs:
         env:
           PREDECESSOR_VERSION: ${{ inputs.predecessor }}
           ROW: ${{ matrix.row }}
+          CI_SEALED_STEP: Install the archive as a new user and prove the row
         run: |
           archive="$(ls "$RUNNER_TEMP"/native/*.tar.gz)"
           bash scripts/installed-acceptance/run.sh --archive "$archive" --row "$ROW" --out "$RUNNER_TEMP/evidence"
       - name: Summarize the row
         if: ${{ !cancelled() }}
+        env:
+          CI_SEALED_STEP: Summarize the row
         run: |
           {
             echo '```'
             cat "$RUNNER_TEMP/evidence/results.txt" 2>/dev/null || echo "no results"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the evidence (seal)
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CI_SEALED_STEP: Upload the evidence (seal)
+          CI_SEALED_ARTIFACT: acceptance-1-${{ strategy.job-index }}.tar.gz.gpg
+          CI_SEALED_ROOT: ${{ runner.temp }}/evidence
+          CI_SEALED_PATHS: ${{ runner.temp }}/evidence
+        run: ci-sealed --seal-artifact
       - name: Upload the evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: installed-acceptance-row-${{ matrix.row }}
-          path: ${{ runner.temp }}/evidence
+          path: ${{ runner.temp }}/sealed-artifacts/acceptance-1-${{ strategy.job-index }}.tar.gz.gpg
           if-no-files-found: warn
           retention-days: 14
           overwrite: true
+          compression-level: 0
+      - name: Seal what a stopped step left
+        if: always()
+        shell: bash
+        env:
+          CI_SEALED_STEP: Seal what a stopped step left
+        run: ci-sealed --seal-pending
+      - name: Upload the step output
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sealed-logs-${{ github.job }}-${{ strategy.job-index }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sealed-logs/*.gpg
+          if-no-files-found: error
+          retention-days: 14
