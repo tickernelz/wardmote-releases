@@ -85,8 +85,16 @@ jobs:
           artifact_dir="$temp/sealed-artifacts"
           key_dir="$temp/sealed-keys"
           public_key=/usr/local/share/ci-sealed.asc
-          passphrase="${CI_LOG_PASSPHRASE:-}"
-          unset CI_LOG_PASSPHRASE
+          if [ -n "${CI_LOG_PASSPHRASE:-}" ]; then
+            exec 9< <(printf '%s' "$CI_LOG_PASSPHRASE")
+            CI_SEALED_FD=9 exec env -u CI_LOG_PASSPHRASE bash "$0" "$@"
+          fi
+          passphrase=""
+          if [ "${CI_SEALED_FD:-}" = 9 ]; then
+            passphrase="$(cat <&9)"
+            exec 9<&-
+          fi
+          unset CI_LOG_PASSPHRASE CI_SEALED_FD
           label="${CI_SEALED_STEP:-step}"
 
           die() {
@@ -293,7 +301,11 @@ jobs:
             fi
             rm -rf -- "$from"
             seal_pending
-            [ "$count" -gt 0 ] || die "there is nothing to read"
+            if [ "$count" = 0 ]; then
+              [ "${CI_SEALED_MAY_BE_EMPTY:-}" = true ] || die "there is nothing to read"
+              printf '%s: nothing to read\n' "$label"
+              return 0
+            fi
             printf '%s: read\n' "$label"
           }
 
@@ -676,6 +688,7 @@ jobs:
           CI_SEALED_FROM: ${{ runner.temp }}/sealed-downloads/1
           CI_SEALED_INTO: ${{ runner.temp }}/assets
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
+          CI_SEALED_MAY_BE_EMPTY: 'true'
         run: ci-sealed --unseal-artifact
       - name: Create the release
         env:
