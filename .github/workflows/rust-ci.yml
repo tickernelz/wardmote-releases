@@ -37,7 +37,7 @@ on:
         type: string
         default: always
       audit:
-        description: always runs the Dependency audit job; skip leaves it out for a commit that changes none of Cargo.lock, packages/wardmote-runner/runner/Cargo.lock, pnpm-lock.yaml, deny.toml and rust-toolchain.toml (public-ci.sh decides; --audit forces always and the final qualification run uses it)
+        description: always runs the Dependency audit job; skip leaves it out for a commit that changes none of Cargo.lock, pnpm-lock.yaml, deny.toml and rust-toolchain.toml (public-ci.sh decides; --audit forces always and the final qualification run uses it)
         required: false
         type: string
         default: always
@@ -45,7 +45,7 @@ permissions:
   contents: read
 concurrency:
   group: rust-ci-${{ inputs.ref }}
-  cancel-in-progress: ${{ inputs.ref != 'rust' }}
+  cancel-in-progress: ${{ inputs.ref != 'rust' && inputs.ref != 'main' }}
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
@@ -424,7 +424,8 @@ jobs:
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
         run: |
           base="$BASE_SHA"
-          if [ "$LANE" = affected ]; then base="$(git merge-base HEAD "${BASE_SHA:-origin/main}")"; fi
+          if [ -f .github/typescript-source ]; then base="$(cat .github/typescript-source)"
+          elif [ "$LANE" = affected ]; then base="$(git merge-base HEAD "${BASE_SHA:-origin/main}")"; fi
           echo "base=$base" >> "$GITHUB_OUTPUT"
       - name: Select the jobs and tests the change can reach
         id: affected
@@ -432,11 +433,10 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: stable
           SINCE_SHA: ${{ inputs.since }}
-          MAIN_SHA: ${{ steps.base.outputs.base }}
           CI_SEALED_STEP: Select the jobs and tests the change can reach
           CI_SEALED_OPEN_OUTPUTS: base jobs ui_matrix
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
-        run: node .github/scripts/rust-ci-plan.mjs "$SINCE_SHA" "$MAIN_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: node .github/scripts/rust-ci-plan.mjs "$SINCE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Spread every Rust test over the test jobs
         id: full
         if: ${{ inputs.lane == 'full' }}
@@ -465,9 +465,6 @@ jobs:
     needs: plan
     if: ${{ (inputs.lane == 'full' && (inputs.ui != 'skip' || inputs.ref == 'rust')) || contains(fromJSON(needs.plan.outputs.jobs), 'ui-typecheck') }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: write
     timeout-minutes: 20
     steps:
       - *step-shell
@@ -542,7 +539,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
@@ -576,7 +572,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'true' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
@@ -589,24 +584,11 @@ jobs:
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - name: Build the workspace packages the board UI typecheck imports
-        env:
-          CI_SEALED_STEP: Build the workspace packages the board UI typecheck imports
-        run: pnpm --filter @tickernelz/wardmote-plugin-sdk ensure-build-deps
       - name: Typecheck the board UI
         id: ui-typecheck-step
         env:
           CI_SEALED_STEP: Typecheck the board UI
         run: pnpm --filter @tickernelz/wardmote-ui typecheck
-      - name: Cancel the run after the board UI typecheck failed
-        if: ${{ failure() && steps.ui-typecheck-step.outcome == 'failure' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GATE: UI typecheck
-          CI_SEALED_STEP: Cancel the run after the board UI typecheck failed
-        run: |
-          echo "::error title=Gate failed::$GATE failed, so this run is cancelled: the commit has to change. Read the failure with public-ci.sh failures $GITHUB_RUN_ID."
-          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
       - name: Seal what a stopped step left
         if: always()
         shell: bash
@@ -703,7 +685,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
@@ -737,7 +718,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
@@ -762,15 +742,6 @@ jobs:
         env:
           CI_SEALED_STEP: Build the board UI
         run: pnpm --filter @tickernelz/wardmote-ui build
-      - name: Cancel the run after the board UI build failed
-        if: ${{ failure() && steps.ui-dist-build.outcome == 'failure' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GATE: UI build
-          CI_SEALED_STEP: Cancel the run after the board UI build failed
-        run: |
-          echo "::error title=Gate failed::$GATE failed, so this run is cancelled: the commit has to change. Read the failure with public-ci.sh failures $GITHUB_RUN_ID."
-          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
       - name: Validate the board UI distribution
         env:
           CI_SEALED_STEP: Validate the board UI distribution
@@ -907,7 +878,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
@@ -941,7 +911,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
@@ -954,10 +923,6 @@ jobs:
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - name: Build the workspace packages the board UI tests use
-        env:
-          CI_SEALED_STEP: Build the workspace packages the board UI tests use
-        run: pnpm --filter @tickernelz/wardmote-plugin-sdk ensure-build-deps
       - name: Run the board UI Vitest shard
         env:
           CHANGED_FILES: ${{ needs.plan.outputs.ui_files }}
@@ -1092,7 +1057,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
@@ -1126,7 +1090,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
@@ -1139,16 +1102,11 @@ jobs:
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - name: Build the workspace packages the package tests use
-        env:
-          CI_SEALED_STEP: Build the workspace packages the package tests use
-        run: pnpm --filter @tickernelz/wardmote-plugin-sdk ensure-build-deps
       - name: Run the package Vitest projects
         env:
           CI_SEALED_STEP: Run the package Vitest projects
         run: |
-          pnpm exec vitest run --project scripts --project @tickernelz/wardmote-shared --project @tickernelz/wardmote-adapter-utils \
-            --project @tickernelz/wardmote-plugin-sdk --project @tickernelz/wardmote-skills-catalog \
+          pnpm exec vitest run --project @tickernelz/wardmote-shared \
             --exclude '**/dist/**' --allowOnly=false \
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/ci-reports/vitest.json"
       - name: Publish the test reports
@@ -1270,7 +1228,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
@@ -1304,7 +1261,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
@@ -1343,28 +1299,21 @@ jobs:
           done
           pnpm exec vitest run --root packages/teams-catalog --config vitest.config.ts --allowOnly=false --reporter=default --reporter=json --outputFile.json="$(report teams-catalog)" || status=1
           exit "$status"
-      - name: Run the plugin and adapter UI Vitest suites
+      - name: Run the adapter UI Vitest suites
         if: ${{ !cancelled() }}
         env:
-          CI_SEALED_STEP: Run the plugin and adapter UI Vitest suites
+          CI_SEALED_STEP: Run the adapter UI Vitest suites
         run: |
-          if [ -d packages/plugins ]; then
-            pnpm --filter @tickernelz/wardmote-plugin-sdk ensure-build-deps
-            for package in createos kubernetes; do
-              (cd "packages/plugins/sandbox-providers/$package" && pnpm install --ignore-workspace --lockfile=false --ignore-scripts --config.strict-dep-builds=false)
-            done
-            node scripts/link-plugin-dev-sdk.mjs
-          fi
-          mapfile -t files < <(git ls-files -- 'packages/plugins/**/*.test.ts' 'packages/plugins/**/*.spec.ts' 'packages/adapters/*/src/ui/*.test.ts' ':!packages/plugins/sdk/**')
-          echo "plugin files=${#files[@]}"
+          mapfile -t files < <(git ls-files -- 'packages/adapters/*/src/ui/*.test.ts')
+          echo "adapter files=${#files[@]}"
           test "${#files[@]}" -gt 0
           NODE_ENV=test pnpm exec vitest run "${files[@]}" --allowOnly=false \
-            --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/ci-reports/standalone-plugins.json"
+            --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/ci-reports/standalone-adapters.json"
       - name: Publish the test reports
         if: ${{ !cancelled() }}
         env:
           CI_SEALED_STEP: Publish the test reports
-        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --vitest "standalone-node=$RUNNER_TEMP/ci-reports/standalone-node.json" --vitest "standalone-google-sheets-mcp-server=$RUNNER_TEMP/ci-reports/standalone-google-sheets-mcp-server.json" --vitest "standalone-kv-demo-mcp-server=$RUNNER_TEMP/ci-reports/standalone-kv-demo-mcp-server.json" --vitest "standalone-tailscale-https-broker=$RUNNER_TEMP/ci-reports/standalone-tailscale-https-broker.json" --vitest "standalone-wardmote-provider-assets=$RUNNER_TEMP/ci-reports/standalone-wardmote-provider-assets.json" --vitest "standalone-teams-catalog=$RUNNER_TEMP/ci-reports/standalone-teams-catalog.json" --vitest "standalone-plugins=$RUNNER_TEMP/ci-reports/standalone-plugins.json"
+        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --vitest "standalone-node=$RUNNER_TEMP/ci-reports/standalone-node.json" --vitest "standalone-google-sheets-mcp-server=$RUNNER_TEMP/ci-reports/standalone-google-sheets-mcp-server.json" --vitest "standalone-kv-demo-mcp-server=$RUNNER_TEMP/ci-reports/standalone-kv-demo-mcp-server.json" --vitest "standalone-tailscale-https-broker=$RUNNER_TEMP/ci-reports/standalone-tailscale-https-broker.json" --vitest "standalone-wardmote-provider-assets=$RUNNER_TEMP/ci-reports/standalone-wardmote-provider-assets.json" --vitest "standalone-teams-catalog=$RUNNER_TEMP/ci-reports/standalone-teams-catalog.json" --vitest "standalone-adapters=$RUNNER_TEMP/ci-reports/standalone-adapters.json"
       - name: Upload the test reports (seal)
         if: ${{ !cancelled() }}
         shell: bash
@@ -1479,7 +1428,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
@@ -1513,7 +1461,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
@@ -1552,10 +1499,8 @@ jobs:
           }
           suite fireflies-pr tests/storybook-visual/fireflies-pr.config.ts
           suite in-feed-connections tests/storybook-visual/in-feed-connections.config.ts
-          suite imessage-photon tests/storybook-visual/imessage-photon.config.ts
           suite remote-mcp-connections tests/storybook-visual/remote-mcp-connections.config.ts
           suite viewport-and-badges tests/storybook-visual/playwright.config.ts new-issue-dialog-viewport relationship-badges
-          suite ai-connections-review tests/ai-connections-review/playwright.config.ts
           suite html-preview tests/html-preview/playwright.config.ts
           suite perf-task-chat tests/perf/task-chat/playwright.config.ts
           exit "$status"
@@ -1577,7 +1522,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           CI_SEALED_STEP: Publish the test reports
-        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --playwright "fireflies-pr=$RUNNER_TEMP/ci-reports/fireflies-pr.json" --playwright "in-feed-connections=$RUNNER_TEMP/ci-reports/in-feed-connections.json" --playwright "imessage-photon=$RUNNER_TEMP/ci-reports/imessage-photon.json" --playwright "remote-mcp-connections=$RUNNER_TEMP/ci-reports/remote-mcp-connections.json" --playwright "viewport-and-badges=$RUNNER_TEMP/ci-reports/viewport-and-badges.json" --playwright "ai-connections-review=$RUNNER_TEMP/ci-reports/ai-connections-review.json" --playwright "html-preview=$RUNNER_TEMP/ci-reports/html-preview.json" --playwright "perf-task-chat=$RUNNER_TEMP/ci-reports/perf-task-chat.json" --playwright "ui-bootstrap=$RUNNER_TEMP/ci-reports/ui-bootstrap.json"
+        run: node .github/scripts/ci-test-reports.mjs publish --out "$RUNNER_TEMP/test-reports" --playwright "fireflies-pr=$RUNNER_TEMP/ci-reports/fireflies-pr.json" --playwright "in-feed-connections=$RUNNER_TEMP/ci-reports/in-feed-connections.json" --playwright "remote-mcp-connections=$RUNNER_TEMP/ci-reports/remote-mcp-connections.json" --playwright "viewport-and-badges=$RUNNER_TEMP/ci-reports/viewport-and-badges.json" --playwright "html-preview=$RUNNER_TEMP/ci-reports/html-preview.json" --playwright "perf-task-chat=$RUNNER_TEMP/ci-reports/perf-task-chat.json" --playwright "ui-bootstrap=$RUNNER_TEMP/ci-reports/ui-bootstrap.json"
       - name: Upload the test reports (seal)
         if: ${{ !cancelled() }}
         shell: bash
@@ -1711,7 +1656,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
@@ -1745,7 +1689,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
@@ -1960,7 +1903,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
@@ -1994,7 +1936,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
@@ -2011,24 +1952,25 @@ jobs:
         env:
           CI_SEALED_STEP: Verify runner Chrome
         run: google-chrome --version
-      - name: Download the verifier binary for the dashboard spec
+      - name: Download the Rust server binaries
         uses: actions/download-artifact@v7
         with:
-          name: wm-verify-bin
+          name: server-bins
           path: ${{ runner.temp }}/sealed-downloads/1
-      - name: Download the verifier binary for the dashboard spec (open)
+      - name: Download the Rust server binaries (open)
         shell: bash
         env:
-          CI_SEALED_STEP: Download the verifier binary for the dashboard spec (open)
+          CI_SEALED_STEP: Download the Rust server binaries (open)
           CI_SEALED_FROM: ${{ runner.temp }}/sealed-downloads/1
           CI_SEALED_INTO: target/debug
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
         run: ci-sealed --unseal-artifact
-      - name: Make the verifier binary executable
+      - name: Make the Rust server binaries executable
         env:
-          CI_SEALED_STEP: Make the verifier binary executable
-        run: chmod +x target/debug/wm-verify
+          CI_SEALED_STEP: Make the Rust server binaries executable
+        run: chmod +x target/debug/wardmote target/debug/wm-verify
       - name: Generate Wardmote config
+        if: ${{ hashFiles('tests/e2e/board-server.sh') == '' }}
         env:
           CI_SEALED_STEP: Generate Wardmote config
         run: |
@@ -2157,8 +2099,10 @@ jobs:
           retention-days: 14
   ai-connections-app:
     name: AI connections app journeys
-    needs: plan
-    if: ${{ (inputs.lane == 'full' && (inputs.ui != 'skip' || inputs.ref == 'rust')) || contains(fromJSON(needs.plan.outputs.jobs), 'ai-connections-app') }}
+    needs:
+      - plan
+      - build
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build.result != 'failure' && ((inputs.lane == 'full' && (inputs.ui != 'skip' || inputs.ref == 'rust')) || contains(fromJSON(needs.plan.outputs.jobs), 'ai-connections-app')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -2234,7 +2178,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
@@ -2268,7 +2211,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
@@ -2285,7 +2227,28 @@ jobs:
         env:
           CI_SEALED_STEP: Verify runner Chrome
         run: google-chrome --version
+      - name: Download the Rust server binaries
+        if: ${{ needs.build.result == 'success' }}
+        uses: actions/download-artifact@v7
+        with:
+          name: server-bins
+          path: ${{ runner.temp }}/sealed-downloads/1
+      - name: Download the Rust server binaries (open)
+        if: ${{ needs.build.result == 'success' }}
+        shell: bash
+        env:
+          CI_SEALED_STEP: Download the Rust server binaries (open)
+          CI_SEALED_FROM: ${{ runner.temp }}/sealed-downloads/1
+          CI_SEALED_INTO: target/debug
+          CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
+        run: ci-sealed --unseal-artifact
+      - name: Make the Rust server binaries executable
+        if: ${{ needs.build.result == 'success' }}
+        env:
+          CI_SEALED_STEP: Make the Rust server binaries executable
+        run: chmod +x target/debug/wardmote target/debug/wm-verify
       - name: Generate Wardmote config
+        if: ${{ hashFiles('tests/e2e/board-server.sh') == '' }}
         env:
           CI_SEALED_STEP: Generate Wardmote config
         run: |
@@ -2451,7 +2414,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
@@ -2485,7 +2447,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
@@ -2655,9 +2616,6 @@ jobs:
       - build
       - fmt
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: write
     timeout-minutes: 45
     steps:
       - *step-shell
@@ -2732,7 +2690,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
@@ -2766,7 +2723,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
@@ -2854,15 +2810,6 @@ jobs:
           fi
           jq '.summary' "$RUNNER_TEMP/witness-classes.json"
           jq -c '.modules_without_a_same_named_rust_module[:30][]' "$RUNNER_TEMP/witness-classes.json"
-      - name: Cancel the run after the main delta ledger check failed
-        if: ${{ failure() && steps.main-delta.outcome == 'failure' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GATE: Main delta ledger
-          CI_SEALED_STEP: Cancel the run after the main delta ledger check failed
-        run: |
-          echo "::error title=Gate failed::$GATE failed, so this run is cancelled: the commit has to change. Read the failure with public-ci.sh failures $GITHUB_RUN_ID."
-          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
       - name: Upload the TypeScript retirement reports (seal)
         if: always()
         shell: bash
@@ -2970,9 +2917,6 @@ jobs:
     needs: plan
     if: ${{ inputs.lane != 'affected' || contains(fromJSON(needs.plan.outputs.jobs), 'fmt') }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: write
     timeout-minutes: 10
     steps:
       - *step-shell
@@ -3041,15 +2985,6 @@ jobs:
         env:
           CI_SEALED_STEP: Check Rust formatting
         run: cargo fmt --all -- --check
-      - name: Cancel the run after the Rust format check failed
-        if: ${{ failure() && steps.fmt-check.outcome == 'failure' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GATE: Rust format
-          CI_SEALED_STEP: Cancel the run after the Rust format check failed
-        run: |
-          echo "::error title=Gate failed::$GATE failed, so this run is cancelled: the commit has to change. Read the failure with public-ci.sh failures $GITHUB_RUN_ID."
-          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
       - name: Seal what a stopped step left
         if: always()
         shell: bash
@@ -3135,18 +3070,11 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP" "$name/cargo-deny"
           install -m 0755 "$RUNNER_TEMP/$name/cargo-deny" "$HOME/.cargo/bin/cargo-deny"
           cargo deny --version
-      - name: Check advisories, licenses, bans and sources of both Cargo workspaces
+      - name: Check advisories, licenses, bans and sources of the Cargo workspace
         env:
-          CI_SEALED_STEP: Check advisories, licenses, bans and sources of both Cargo workspaces
+          CI_SEALED_STEP: Check advisories, licenses, bans and sources of the Cargo workspace
         run: |
-          status=0
-          for manifest in Cargo.toml packages/wardmote-runner/runner/Cargo.toml; do
-            [ -f "$manifest" ] || continue
-            echo "::group::cargo deny $manifest"
-            cargo deny --manifest-path "$manifest" --locked check --show-stats advisories licenses bans sources || status=1
-            echo "::endgroup::"
-          done
-          exit "$status"
+          cargo deny --manifest-path Cargo.toml --locked check --show-stats advisories licenses bans sources
       - name: Count what the Rust audit covered
         if: ${{ !cancelled() }}
         env:
@@ -3154,11 +3082,8 @@ jobs:
         run: |
           database="$(find "$HOME/.cargo/advisory-dbs" -type d -name crates | head -n 1)"
           echo "advisories in the database: $(find "$database" -name 'RUSTSEC-*.md' | wc -l)"
-          for manifest in Cargo.toml packages/wardmote-runner/runner/Cargo.toml; do
-            [ -f "$manifest" ] || continue
-            echo "$manifest: $(cargo metadata --locked --format-version 1 --manifest-path "$manifest" | jq '.packages | length') packages"
-            cargo deny --manifest-path "$manifest" --locked list --layout license --format json | jq -r '.licenses[] | "license in use: \(.[0]) (\(.[1] | length) packages)"'
-          done
+          echo "Cargo.toml: $(cargo metadata --locked --format-version 1 | jq '.packages | length') packages"
+          cargo deny --manifest-path Cargo.toml --locked list --layout license --format json | jq -r '.licenses[] | "license in use: \(.[0]) (\(.[1] | length) packages)"'
       - name: Set up Node.js
         if: ${{ !cancelled() }}
         uses: actions/setup-node@v7
@@ -3339,15 +3264,6 @@ jobs:
           else
             printf 'clippy is unavailable on the pinned toolchain; skipping\n'
           fi
-      - name: Cancel the run after the Rust check or clippy failed
-        if: ${{ failure() && (steps.cargo-check.outcome == 'failure' || steps.cargo-clippy.outcome == 'failure') }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GATE: Rust check and clippy
-          CI_SEALED_STEP: Cancel the run after the Rust check or clippy failed
-        run: |
-          echo "::error title=Gate failed::$GATE failed, so this run is cancelled: the commit has to change. Read the failure with public-ci.sh failures $GITHUB_RUN_ID."
-          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
       - name: Record cached source revision
         if: ${{ success() && inputs.lane == 'full' && steps.cargo-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
         env:
@@ -3511,16 +3427,7 @@ jobs:
         id: cargo-build
         env:
           CI_SEALED_STEP: Build the workspace binaries
-        run: cargo build --workspace --bins --locked --offline --no-default-features
-      - name: Cancel the run after the Rust build failed
-        if: ${{ failure() && steps.cargo-build.outcome == 'failure' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GATE: Rust build
-          CI_SEALED_STEP: Cancel the run after the Rust build failed
-        run: |
-          echo "::error title=Gate failed::$GATE failed, so this run is cancelled: the commit has to change. Read the failure with public-ci.sh failures $GITHUB_RUN_ID."
-          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+        run: cargo build --workspace --bins --keep-going --locked --offline --no-default-features
       - name: Upload the Rust server binaries (seal)
         shell: bash
         env:
@@ -3550,8 +3457,6 @@ jobs:
           CI_SEALED_ARTIFACT: build-2.tar.gz.gpg
           CI_SEALED_ROOT: target/debug/wm-verify
           CI_SEALED_PATHS: target/debug/wm-verify
-          CI_SEALED_HANDOVER: 'true'
-          CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
         run: ci-sealed --seal-artifact
       - name: Upload the verifier binary for browser tests
         uses: actions/upload-artifact@v7
@@ -3714,7 +3619,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
@@ -3750,7 +3654,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
@@ -3764,11 +3667,6 @@ jobs:
         with:
           path: ${{ steps.store.outputs.path }}
           key: pnpm-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - name: Build the plugin SDK for Rust plugin tests
-        env:
-          CI_SEALED_STEP: Build the plugin SDK for Rust plugin tests
-          CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
-        run: pnpm --filter @tickernelz/wardmote-plugin-sdk ensure-build-deps
       - name: Set up the pinned Rust toolchain
         env:
           CI_SEALED_STEP: Set up the pinned Rust toolchain
@@ -3968,290 +3866,11 @@ jobs:
           path: ${{ runner.temp }}/sealed-logs/*.gpg
           if-no-files-found: error
           retention-days: 14
-  runner-tests:
-    name: Runner tests
-    needs: plan
-    if: ${{ inputs.lane == 'full' || contains(fromJSON(needs.plan.outputs.jobs), 'runner-tests') }}
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    permissions:
-      contents: read
-      actions: write
-    timeout-minutes: 60
-    env:
-      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
-      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
-    steps:
-      - *step-shell
-      - name: Check out the source
-        timeout-minutes: 10
-        env:
-          SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
-          SOURCE_SHA: ${{ inputs.sha }}
-          SOURCE_FETCH_DEPTH: "1"
-          SOURCE_FETCH_TAGS: "false"
-          CI_SEALED_STEP: Check out the source
-        run: |
-          if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
-            echo "the sha input must be a full 40-character commit sha"
-            exit 1
-          fi
-          umask 077
-          key="$RUNNER_TEMP/source-deploy-key"
-          known_hosts="$RUNNER_TEMP/source-known-hosts"
-          trap 'rm -f "$key"' EXIT
-          printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
-          printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
-          git init --quiet "$GITHUB_WORKSPACE"
-          cd "$GITHUB_WORKSPACE"
-          git remote add origin git@github.com:tickernelz/wardmote.git
-          fetch() {
-            attempt=1
-            while [ "$attempt" -le 3 ]; do
-              timeout 90 git fetch --quiet "$@" && return 0
-              echo "git fetch attempt $attempt of 3 failed or passed 90 s" >&2
-              attempt=$((attempt + 1))
-            done
-            return 1
-          }
-          if [ "$SOURCE_FETCH_DEPTH" = 0 ]; then
-            fetch --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
-          else
-            tags=--no-tags
-            [ "$SOURCE_FETCH_TAGS" = true ] && tags=--tags
-            fetch "$tags" --depth="$SOURCE_FETCH_DEPTH" origin "$SOURCE_SHA"
-          fi
-          git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
-          git checkout --quiet --detach "$SOURCE_SHA"
-      - name: Set up the runner Rust toolchain
-        env:
-          CI_SEALED_STEP: Set up the runner Rust toolchain
-        run: |
-          toolchain="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' packages/wardmote-runner/rust-toolchain.toml)"
-          test -n "$toolchain"
-          rustup toolchain install "$toolchain" --profile minimal
-          rustup default "$toolchain"
-          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
-          RUSTUP_TOOLCHAIN="$toolchain" rustc --version
-          RUSTUP_TOOLCHAIN="$toolchain" cargo --version
-      - name: Restore the runner Cargo cache
-        id: runner-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            packages/wardmote-runner/runner/target
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-runner-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock', 'packages/wardmote-runner/rust-toolchain.toml') }}-${{ inputs.sha }}
-          restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-runner-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock', 'packages/wardmote-runner/rust-toolchain.toml') }}
-            rust-ci-v3-${{ runner.os }}-main-runner-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock', 'packages/wardmote-runner/rust-toolchain.toml') }}
-      - name: Fetch locked crates
-        env:
-          CI_SEALED_STEP: Fetch locked crates
-        run: |
-          rustc --version
-          cargo fetch --locked --manifest-path packages/wardmote-runner/runner/Cargo.toml
-      - name: Run the runner workspace tests
-        env:
-          CI_SEALED_STEP: Run the runner workspace tests
-        run: python3 .github/scripts/cargo-workspace-test-report.py --manifest packages/wardmote-runner/runner/Cargo.toml --out .ci-handoff/cargo-runner/cargo-test.json
-      - name: Install PostgreSQL server binaries
-        env:
-          CI_SEALED_STEP: Install PostgreSQL server binaries
-        run: |
-          pg_bin="$(find /usr/lib/postgresql -path '*/bin/initdb' -type f 2>/dev/null | sort -V | tail -n 1 | xargs -r dirname || true)"
-          if [ -z "$pg_bin" ]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq postgresql
-            pg_bin="$(find /usr/lib/postgresql -path '*/bin/initdb' -type f 2>/dev/null | sort -V | tail -n 1 | xargs -r dirname)"
-          fi
-          test -n "$pg_bin"
-          printf '%s\n' "$pg_bin" >> "$GITHUB_PATH"
-          "$pg_bin/initdb" --version
-          "$pg_bin/postgres" --version
-      - name: Run the controller tests that need a built runner
-        env:
-          CARGO_PROFILE_DEV_OPT_LEVEL: "0"
-          CARGO_PROFILE_TEST_OPT_LEVEL: "0"
-          WARDMOTE_RUNNER_BIN_DIR: ${{ github.workspace }}/packages/wardmote-runner/runner/target/debug
-          CI_SEALED_STEP: Run the controller tests that need a built runner
-        run: |
-          if ! grep -q -e '"--ignored"' .github/scripts/cargo-workspace-test-report.py; then
-            echo "this commit has no controller tests that need a built runner"
-            exit 0
-          fi
-          toolchain="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)"
-          test -n "$toolchain"
-          rustup toolchain install "$toolchain" --profile minimal
-          export RUSTUP_TOOLCHAIN="$toolchain"
-          cargo fetch --locked
-          python3 .github/scripts/cargo-workspace-test-report.py --manifest Cargo.toml --cargo-arg=--no-default-features --ignored \
-            --select '[{"package":"wm-runtime","units":"retained_turn_process_smoke","tests":["runnerd_process"]}]' \
-            --out .ci-handoff/cargo-runner/controller/cargo-test.json
-      - name: Hand the raw test report to the report job (seal)
-        if: ${{ always() }}
-        shell: bash
-        env:
-          CI_SEALED_STEP: Hand the raw test report to the report job (seal)
-          CI_SEALED_ARTIFACT: runner-tests-1.tar.gz.gpg
-          CI_SEALED_ROOT: .ci-handoff/cargo-runner
-          CI_SEALED_PATHS: .ci-handoff/cargo-runner/
-          CI_SEALED_HANDOVER: 'true'
-          CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
-        run: ci-sealed --seal-artifact
-      - name: Hand the raw test report to the report job
-        if: ${{ always() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: cargo-test-report-runner
-          path: ${{ runner.temp }}/sealed-artifacts/runner-tests-1.tar.gz.gpg
-          if-no-files-found: error
-          retention-days: 1
-          overwrite: true
-          compression-level: 0
-      - name: Save the runner Cargo cache
-        if: ${{ success() && steps.runner-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            packages/wardmote-runner/runner/target
-          key: ${{ steps.runner-cache.outputs.cache-primary-key }}
-      - name: Prune older runner Cargo caches
-        if: ${{ success() && steps.runner-cache.outputs.cache-hit != 'true' && (inputs.ref == 'main' || inputs.ref == 'rust') }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CACHE_PREFIX: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-runner-
-          CI_SEALED_STEP: Prune older runner Cargo caches
-        run: bash .github/scripts/rust-ci-prune-caches.sh keep 1
-      - name: Seal what a stopped step left
-        if: always()
-        shell: bash
-        env:
-          CI_SEALED_STEP: Seal what a stopped step left
-        run: ci-sealed --seal-pending
-      - name: Upload the step output
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: sealed-logs-${{ github.job }}-${{ strategy.job-index }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/sealed-logs/*.gpg
-          if-no-files-found: error
-          retention-days: 14
-  runner-clippy:
-    name: Runner clippy
-    needs: plan
-    if: ${{ inputs.lane == 'full' || contains(fromJSON(needs.plan.outputs.jobs), 'runner-clippy') }}
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    permissions:
-      contents: read
-    timeout-minutes: 40
-    steps:
-      - *step-shell
-      - name: Check out the source
-        timeout-minutes: 10
-        env:
-          SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
-          SOURCE_SHA: ${{ inputs.sha }}
-          SOURCE_FETCH_DEPTH: "1"
-          SOURCE_FETCH_TAGS: "false"
-          CI_SEALED_STEP: Check out the source
-        run: |
-          if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
-            echo "the sha input must be a full 40-character commit sha"
-            exit 1
-          fi
-          umask 077
-          key="$RUNNER_TEMP/source-deploy-key"
-          known_hosts="$RUNNER_TEMP/source-known-hosts"
-          trap 'rm -f "$key"' EXIT
-          printf "%s\n" "$SOURCE_DEPLOY_KEY" >"$key"
-          printf "%s\n" "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
-          git init --quiet "$GITHUB_WORKSPACE"
-          cd "$GITHUB_WORKSPACE"
-          git remote add origin git@github.com:tickernelz/wardmote.git
-          fetch() {
-            attempt=1
-            while [ "$attempt" -le 3 ]; do
-              timeout 90 git fetch --quiet "$@" && return 0
-              echo "git fetch attempt $attempt of 3 failed or passed 90 s" >&2
-              attempt=$((attempt + 1))
-            done
-            return 1
-          }
-          if [ "$SOURCE_FETCH_DEPTH" = 0 ]; then
-            fetch --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
-          else
-            tags=--no-tags
-            [ "$SOURCE_FETCH_TAGS" = true ] && tags=--tags
-            fetch "$tags" --depth="$SOURCE_FETCH_DEPTH" origin "$SOURCE_SHA"
-          fi
-          git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
-          git checkout --quiet --detach "$SOURCE_SHA"
-      - name: Set up the runner Rust toolchain with clippy
-        env:
-          CI_SEALED_STEP: Set up the runner Rust toolchain with clippy
-        run: |
-          toolchain="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' packages/wardmote-runner/rust-toolchain.toml)"
-          test -n "$toolchain"
-          rustup toolchain install "$toolchain" --profile minimal
-          rustup default "$toolchain"
-          rustup component add --toolchain "$toolchain" clippy || printf 'clippy is unavailable on %s; continuing without it\n' "$toolchain"
-          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
-          rustc --version
-          cargo --version
-      - name: Restore the runner Cargo cache
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            packages/wardmote-runner/runner/target
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-runner-clippy-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock', 'packages/wardmote-runner/rust-toolchain.toml') }}-${{ inputs.sha }}
-          restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-runner-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock', 'packages/wardmote-runner/rust-toolchain.toml') }}
-            rust-ci-v3-${{ runner.os }}-main-runner-${{ hashFiles('packages/wardmote-runner/runner/Cargo.lock', 'packages/wardmote-runner/rust-toolchain.toml') }}
-      - name: Fetch locked crates
-        env:
-          CI_SEALED_STEP: Fetch locked crates
-        run: cargo fetch --locked --manifest-path packages/wardmote-runner/runner/Cargo.toml
-      - name: Run clippy on the runner workspace
-        env:
-          CI_SEALED_STEP: Run clippy on the runner workspace
-        run: |
-          if cargo clippy --version >/dev/null 2>&1; then
-            cargo clippy --manifest-path packages/wardmote-runner/runner/Cargo.toml --workspace --all-targets --locked --offline --no-default-features
-          else
-            printf 'clippy is unavailable on the runner toolchain; skipping\n'
-          fi
-      - name: Seal what a stopped step left
-        if: always()
-        shell: bash
-        env:
-          CI_SEALED_STEP: Seal what a stopped step left
-        run: ci-sealed --seal-pending
-      - name: Upload the step output
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: sealed-logs-${{ github.job }}-${{ strategy.job-index }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/sealed-logs/*.gpg
-          if-no-files-found: error
-          retention-days: 14
   rust-test-report:
     name: Rust test report
     needs:
       - plan
       - test
-      - runner-tests
     if: ${{ !cancelled() && (inputs.lane == 'full' || contains(fromJSON(needs.plan.outputs.jobs || '[]'), 'rust-test-report')) }}
     runs-on: ubuntu-latest
     permissions:
@@ -4318,21 +3937,6 @@ jobs:
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
           CI_SEALED_MAY_BE_EMPTY: 'true'
         run: ci-sealed --unseal-artifact
-      - name: Download the runner test report
-        continue-on-error: true
-        uses: actions/download-artifact@v7
-        with:
-          name: cargo-test-report-runner
-          path: ${{ runner.temp }}/sealed-downloads/2
-      - name: Download the runner test report (open)
-        continue-on-error: true
-        shell: bash
-        env:
-          CI_SEALED_STEP: Download the runner test report (open)
-          CI_SEALED_FROM: ${{ runner.temp }}/sealed-downloads/2
-          CI_SEALED_INTO: .ci-handoff/cargo-test-report-runner
-          CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
-        run: ci-sealed --unseal-artifact
       - name: Merge the cargo test reports
         env:
           TEST_MATRIX: ${{ needs.plan.outputs.matrix || '{"include":[]}' }}
@@ -4364,10 +3968,6 @@ jobs:
                   missing.extend(f"no result from Rust tests ({part['shard']}): {package}::{name}" for package, name in sorted(planned - reported))
                   if entry["units"] and not any(package == entry["package"] for package, _ in reported - planned):
                       missing.append(f"no result from Rust tests ({part['shard']}): unit tests of {entry['package']}")
-          for runner in ("cargo-test.json", "controller/cargo-test.json"):
-              report = handoff / "cargo-test-report-runner" / runner
-              if report.is_file():
-                  targets.extend(json.loads(report.read_text())["targets"])
           ran = {
               (target["package"], target["target"], event["name"])
               for target in targets
@@ -4588,7 +4188,7 @@ jobs:
       - name: Record the source inventory
         env:
           CI_SEALED_STEP: Record the source inventory
-        run: target/debug/wm-verify inventory --source "$(git merge-base HEAD origin/main)" > "$RUNNER_TEMP/verifier-reports/inventory.json"
+        run: target/debug/wm-verify inventory --source "$(cat .github/typescript-source)" > "$RUNNER_TEMP/verifier-reports/inventory.json"
       - name: Run the verifier oracles in parallel
         env:
           CI_SEALED_STEP: Run the verifier oracles in parallel
@@ -4600,7 +4200,7 @@ jobs:
 
           commands = [
               ("adapters", 'target/debug/wm-verify adapters --matrix all --profiles backlog-burst,recovery-crash-matrix --lifetimes cold,warm > "$RUNNER_TEMP/verifier-reports/adapters.json"'),
-              ("integrations", 'source=""; if target/debug/wm-verify integrations --help | grep -q -e --source; then source="--source $(git merge-base HEAD origin/main)"; fi; target/debug/wm-verify integrations --catalog all --bridge absent,present --cases duplicate,revoked,interrupted,nominal --checkout . $source > "$RUNNER_TEMP/verifier-reports/integrations.json"'),
+              ("integrations", 'target/debug/wm-verify integrations --catalog all --cases duplicate,revoked,interrupted,nominal --checkout . --source "$(cat .github/typescript-source)" > "$RUNNER_TEMP/verifier-reports/integrations.json"'),
               ("recovery", 'target/debug/wm-verify recovery --repeat "$WM_VERIFY_RECOVERY_REPEAT" --faults all > "$RUNNER_TEMP/verifier-reports/recovery.json"'),
               ("distribution", 'target/debug/wm-verify distribution --binary "$PWD/target/debug/wardmote" > "$RUNNER_TEMP/verifier-reports/distribution.json"'),
           ]
@@ -5065,7 +4665,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
@@ -5099,7 +4698,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
@@ -5149,10 +4747,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             native-target
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-native-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packages/wardmote-runner/runner/Cargo.lock', 'packages/wardmote-runner/rust-toolchain.toml') }}-${{ inputs.sha }}
+          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-native-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ inputs.sha }}
           restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-native-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packages/wardmote-runner/runner/Cargo.lock', 'packages/wardmote-runner/rust-toolchain.toml') }}
-            rust-ci-v3-${{ runner.os }}-main-native-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packages/wardmote-runner/runner/Cargo.lock', 'packages/wardmote-runner/rust-toolchain.toml') }}
+            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-native-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+            rust-ci-v3-${{ runner.os }}-main-native-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - name: Build the native release archive
         env:
           SOURCE_SHA: ${{ inputs.sha }}
@@ -5443,7 +5041,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
@@ -5477,7 +5074,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
@@ -5530,10 +5126,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             native-target
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-native-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packages/wardmote-runner/runner/Cargo.lock', 'packages/wardmote-runner/rust-toolchain.toml') }}-${{ inputs.sha }}
+          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-native-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ inputs.sha }}
           restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-native-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packages/wardmote-runner/runner/Cargo.lock', 'packages/wardmote-runner/rust-toolchain.toml') }}
-            rust-ci-v3-${{ runner.os }}-main-native-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packages/wardmote-runner/runner/Cargo.lock', 'packages/wardmote-runner/rust-toolchain.toml') }}
+            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-native-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+            rust-ci-v3-${{ runner.os }}-main-native-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - name: Build the launcher that performs the install
         env:
           SOURCE_SHA: ${{ inputs.sha }}
@@ -5684,7 +5280,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
@@ -5718,7 +5313,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}

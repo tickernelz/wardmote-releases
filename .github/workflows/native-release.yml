@@ -510,7 +510,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
         id: pnpm-store
@@ -544,7 +543,6 @@ jobs:
             */node_modules
             packages/*/node_modules
             packages/*/*/node_modules
-            packages/plugins/*/*/node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
       - name: Prune the pnpm store to this lockfile
         if: ${{ 'false' == 'true' && (github.event.inputs.ref == 'main' || github.event.inputs.ref == 'rust' || (github.ref == 'refs/heads/main' && github.event_name == 'push')) && steps.modules.outputs.cache-hit != 'true' && steps.pnpm-store.outputs.cache-hit != 'true' }}
