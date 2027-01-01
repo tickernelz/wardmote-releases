@@ -377,7 +377,7 @@ jobs:
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "0"
           SOURCE_FETCH_TAGS: "false"
-          CI_TOOLS_SHA: 2b508c30ea3429a84456566fdab34320e29fea5f
+          CI_TOOLS_SHA: 90ce8997b382e522bab3fabf8266dd96ca6014a1
           CI_SEALED_STEP: Check out the source
           CI_SEALED_OPEN_OUTPUTS: base jobs ui_matrix
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
@@ -681,7 +681,7 @@ jobs:
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "1"
           SOURCE_FETCH_TAGS: "false"
-          CI_TOOLS_SHA: 2b508c30ea3429a84456566fdab34320e29fea5f
+          CI_TOOLS_SHA: 90ce8997b382e522bab3fabf8266dd96ca6014a1
           CI_SEALED_STEP: Check out the source
         run: |
           if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
