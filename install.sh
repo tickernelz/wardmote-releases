@@ -42,8 +42,8 @@ Usage:
 
 Options:
   --canary                 Install the canary channel
-  --version <version>      Install an exact published version
-  --native                 Install the native release (no Node.js needed); --version names a release such as 2026.1220.0
+  --version <version>      Install an exact published version of the Node version, or with --native of the native one
+  --native                 Install the native release, which needs no Node.js; the default on Linux without --version
   --no-onboard             Do not start onboarding after installation
   --no-prompt              Run non-interactively
   --install-service        Install the per-user Wardmote service
@@ -227,7 +227,7 @@ newest_native_tag() {
     fi
     case "$releases" in *'"tag_name"'*) ;; *) break ;; esac
   done
-  fail "no native release for $target is published yet; run this script without --native to install the Node version"
+  fail "no native release for $target was found; name one with --version"
 }
 
 install_native() {
@@ -423,6 +423,19 @@ install_node_linux() {
     fail "no supported Node.js package manager found. Supported: apt, dnf, pacman, apk."
   fi
 }
+
+# The Node version gets no new releases. Whoever has it moves with its own update, which keeps the data.
+LAST_NODE_VERSION="2026.1231.3"
+if [ "$NATIVE" = "0" ] && [ "$CANARY" = "0" ] && [ -z "$VERSION" ]; then
+  if grep -q '"source": *"npm"' "${HOME:-}/.wardmote/cli/install.json" 2>/dev/null; then
+    fail "Wardmote is installed already as the Node version; move it with 'wardmote update'"
+  elif [ "$OS_NAME" = "linux" ]; then
+    NATIVE=1
+  else
+    VERSION="$LAST_NODE_VERSION"
+    log "There is no native release for $OS_NAME; installing the last Node version $VERSION"
+  fi
+fi
 
 if [ "$NATIVE" = "1" ]; then
   install_native

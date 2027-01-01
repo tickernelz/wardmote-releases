@@ -13,7 +13,7 @@ You need Linux with glibc 2.39 or newer (Ubuntu 24.04, Debian 13) on x86_64. On 
 With npm. Node.js 20 or newer is needed for this one command only:
 
 ```sh
-npx @tickernelz/wardmote@rust install
+npx @tickernelz/wardmote install
 wardmote onboard
 ```
 
@@ -30,23 +30,22 @@ The setup asks a few questions, installs jcode, starts the server and opens the 
 
 | Version | npm | Get it with |
 | --- | --- | --- |
-| Rust, from 2027.101.0 | tag `rust` | `npx @tickernelz/wardmote@rust install` |
-| Node.js, the older one | tag `latest` | `npx @tickernelz/wardmote@latest install` |
+| Rust, the main version | `latest` | `npx @tickernelz/wardmote install` |
+| Node.js, gets no new releases | `2026.1231.3` | `npx @tickernelz/wardmote@2026.1231.3 install --version 2026.1231.3` |
 
-Nothing moves by itself: `wardmote update` of the Node version does not install the Rust version.
+Commands with `@rust` from older instructions go on working: that tag stays and always names the same version.
 
 ### From Node to Rust
 
 Some features are gone. Read first: [plugins, sandboxes, pipelines and goals](doc/RELEASE-NOTES-removed-features.md), [chat channels](doc/RELEASE-NOTES-removed-chat-channels.md), [the built-in runner](doc/RELEASE-NOTES-removed-built-in-runner.md). Then:
 
 ```sh
-wardmote update                          # the newest Node version first
-npx @tickernelz/wardmote@rust switch
+wardmote update            # or the update button
 ```
 
-`switch` makes a backup, moves your data and starts the new version. When the new version does not start, it goes back by itself. `wardmote switch --back` is the way back later.
+From 2026.1114.0 on, this moves the Node version with all your data. If you once chose a version with `--version`, use the button. Version 2026.1113.0 first needs `wardmote update --version 2026.1231.3`, and then the button. Versions 2026.1108.1 to 2026.1112.1 cannot update themselves: make a backup, stop Wardmote, run `npx --yes --package @tickernelz/wardmote@2026.1231.3 -- wardmote install --version 2026.1231.3 --yes`, start Wardmote, and then use the button. It makes a backup, and when the new version does not start, the Node version runs again. If you still use something that is gone, it does not move you and names what it found. `wardmote switch --back` is the way back later, and `npx @tickernelz/wardmote switch` starts the move by hand.
 
-**If your agents answer in WhatsApp,** switch while none of them is working in a chat: an answer that the Node version was just sending when it stopped can go out twice. `switch` stops nothing before you answer its question "Switch now?". Until then, **Tasks** in the board shows under **Live now** who is working. Do not pause the channel for this: it drops the messages that arrive while it is paused. Messages that arrive during the switch are read and answered afterwards. One that the Node version had already taken in when it stopped is answered only if it is not older than two hours by then. Switch in a quiet minute all the same.
+**If your agents answer in WhatsApp,** move while none of them is working in a chat: an answer that the Node version was just sending when it stopped can go out twice. **Tasks** in the board shows under **Live now** who is working. Do not pause the channel for this: it drops the messages that arrive while it is paused. Messages that arrive during the move are read and answered afterwards. One that the Node version had already taken in when it stopped is answered only if it is not older than two hours by then. Choose a quiet minute all the same.
 
 ## Update
 
@@ -55,7 +54,7 @@ wardmote update                # backup, new version, restart
 wardmote update --check        # only look
 ```
 
-Do not use `wardmote update --rollback` after a move from the Node version. It starts the Node version without handing your data over; the way back to Node is `wardmote switch --back`.
+The way back to the Node version is `wardmote switch --back`. Do not use `wardmote update --rollback` for it: 2027.101.0 then starts the Node version without handing your data over, and later versions refuse.
 
 ## Install from the archive and check it
 
