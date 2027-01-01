@@ -1,5 +1,11 @@
 # Wardmote
 
+> [!WARNING]
+> **If you closed sign-up in `config.json`, it is open again in 2027.101.0, 2027.101.1 and 2027.101.2.** Anybody who can reach your Wardmote can then create an account.
+>
+> - **You run the Node version and closed sign-up:** stay on it and wait for 2027.101.4.
+> - **You run one of these versions already:** look through the list of users for accounts that you do not know, and update as soon as 2027.101.4 is out.
+
 Wardmote runs a team of AI coding agents as a company on your own machine: an org chart, tasks, approvals, scheduled work, budgets and a full history. It is one program, written in Rust, with its own PostgreSQL inside and a board for the browser, on a desktop or a phone.
 
 The setup installs [jcode](https://github.com/1jehuang/jcode), the program that runs your agents. Oh My Pi (OMP), Claude Code, Antigravity and DeepSeek Harness work too, and you choose per agent. You can also talk to your agents through WhatsApp and GitHub.
