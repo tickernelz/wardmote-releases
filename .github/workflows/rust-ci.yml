@@ -1113,7 +1113,6 @@ jobs:
           exit "$status"
       - name: Run the Node suites
         if: ${{ !cancelled() }}
-        continue-on-error: true
         env:
           CI_SEALED_STEP: Run the Node suites
         run: |
