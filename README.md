@@ -1,21 +1,5 @@
 # Wardmote
 
-> [!WARNING]
-> **If you closed sign-up in `config.json`, it is open again in 2027.101.0, 2027.101.1 and 2027.101.2.** Anybody who can reach your Wardmote can then create an account. Such an account sees no organization and none of its data until somebody gives it access.
->
-> **You run the Node version and closed sign-up:** stay on it and wait for 2027.101.4.
->
-> **You run one of these versions already as a background service:** close sign-up with these two commands. Existing accounts can still sign in.
->
-> ```sh
-> printf '\nWARDMOTE_AUTH_DISABLE_SIGN_UP=true\n' >> ~/.wardmote/instances/default/service.env
-> systemctl --user restart wardmote.service
-> ```
->
-> For another instance, write its name instead of `default` and restart `wardmote-<name>.service`. The restart interrupts agents that are working. Do not put the line into the `.env` file beside `config.json`: some commands then refuse to work.
->
-> Accounts that strangers made before stay valid, and Wardmote cannot delete an account. Open Instance settings, then Access, and look for accounts that you do not know. Take away their organizations and the instance admin role if they have them. Update as soon as 2027.101.4 is out.
-
 Wardmote runs a team of AI coding agents as a company on your own machine: an org chart, tasks, approvals, scheduled work, budgets and a full history. It is one program, written in Rust, with its own PostgreSQL inside and a board for the browser, on a desktop or a phone.
 
 The setup installs [jcode](https://github.com/1jehuang/jcode), the program that runs your agents. Oh My Pi (OMP), Claude Code, Antigravity and DeepSeek Harness work too, and you choose per agent. You can also talk to your agents through WhatsApp and GitHub.
@@ -78,7 +62,7 @@ Do not use `wardmote update --rollback` after a move from the Node version. It s
 Each Rust [release](https://github.com/tickernelz/wardmote-releases/releases) has one archive per platform:
 
 ```sh
-V=2027.101.2
+V=2027.101.4
 A=wardmote-$V-x86_64-linux
 U=https://github.com/tickernelz/wardmote-releases/releases/download/v$V
 curl -fLO $U/$A.tar.gz -fLO $U/$A.tar.gz.sha256 -fLO $U/SHA256SUMS
