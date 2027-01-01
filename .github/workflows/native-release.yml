@@ -582,7 +582,7 @@ jobs:
           archive="$(ls "$RUNNER_TEMP"/native-release/*.tar.gz)"
           bash scripts/native-distribution-smoke.sh clean-install --archive "$archive" --report "$RUNNER_TEMP/native-build.txt"
       - name: Attest the archive
-        uses: actions/attest-build-provenance@v3
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: ${{ runner.temp }}/native-release/*.tar.gz
       - name: Upload the archive (seal)
@@ -676,7 +676,7 @@ jobs:
           node-version: 26
           package-manager-cache: false
       - name: Download the archives
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           pattern: native-release-*
           path: ${{ runner.temp }}/sealed-downloads/1
@@ -789,7 +789,7 @@ jobs:
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
       - name: Download the archives
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           pattern: native-release-*
           path: ${{ runner.temp }}/sealed-downloads/1
@@ -808,7 +808,7 @@ jobs:
           node-version: 26
           package-manager-cache: false
       - name: Download the npm packages
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: npm-packages
           path: ${{ runner.temp }}/sealed-downloads/2

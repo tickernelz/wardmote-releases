@@ -394,7 +394,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Download the native release archive
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: native-release-x86_64-linux
           run-id: ${{ inputs.archive_run }}
