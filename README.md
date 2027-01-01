@@ -13,7 +13,7 @@ You need Linux with glibc 2.39 or newer (Ubuntu 24.04, Debian 13) on x86_64. On 
 With npm. Node.js 20 or newer is needed for this one command only:
 
 ```sh
-npx @tickernelz/wardmote install
+npx @tickernelz/wardmote@latest install
 wardmote onboard
 ```
 
@@ -30,10 +30,8 @@ The setup asks a few questions, installs jcode, starts the server and opens the 
 
 | Version | npm | Get it with |
 | --- | --- | --- |
-| Rust, the main version | `latest` | `npx @tickernelz/wardmote install` |
+| Rust, the main version | `latest` | `npx @tickernelz/wardmote@latest install` |
 | Node.js, gets no new releases | `2026.1231.3` | `npx @tickernelz/wardmote@2026.1231.3 install --version 2026.1231.3` |
-
-Commands with `@rust` from older instructions go on working: that tag stays and always names the same version.
 
 ### From Node to Rust
 
@@ -43,7 +41,7 @@ Some features are gone. Read first: [plugins, sandboxes, pipelines and goals](do
 wardmote update            # or the update button
 ```
 
-From 2026.1114.0 on, this moves the Node version with all your data. If you once chose a version with `--version`, use the button. Version 2026.1113.0 first needs `wardmote update --version 2026.1231.3`, and then the button. Versions 2026.1108.1 to 2026.1112.1 cannot update themselves: make a backup, stop Wardmote, run `npx --yes --package @tickernelz/wardmote@2026.1231.3 -- wardmote install --version 2026.1231.3 --yes`, start Wardmote, and then use the button. It makes a backup, and when the new version does not start, the Node version runs again. If you still use something that is gone, it does not move you and names what it found. `wardmote switch --back` is the way back later, and `npx @tickernelz/wardmote switch` starts the move by hand.
+From 2026.1114.0 on, this moves the Node version with all your data. If you once chose a version with `--version`, use the button. Version 2026.1113.0 first needs `wardmote update --version 2026.1231.3`, and then the button. Versions 2026.1108.1 to 2026.1112.1 cannot update themselves: make a backup, stop Wardmote, run `npx --yes --package @tickernelz/wardmote@2026.1231.3 -- wardmote install --version 2026.1231.3 --yes`, start Wardmote, and then use the button. It makes a backup, and when the new version does not start, the Node version runs again. If you still use something that is gone, it does not move you and names what it found. `wardmote switch --back` is the way back later, and `npx @tickernelz/wardmote@latest switch` starts the move by hand.
 
 **If your agents answer in WhatsApp,** move while none of them is working in a chat: an answer that the Node version was just sending when it stopped can go out twice. **Tasks** in the board shows under **Live now** who is working. Do not pause the channel for this: it drops the messages that arrive while it is paused. Messages that arrive during the move are read and answered afterwards. One that the Node version had already taken in when it stopped is answered only if it is not older than two hours by then. Choose a quiet minute all the same.
 
@@ -61,7 +59,7 @@ The way back to the Node version is `wardmote switch --back`. Do not use `wardmo
 Each Rust [release](https://github.com/tickernelz/wardmote-releases/releases) has one archive per platform:
 
 ```sh
-V=2027.102.1
+V=2027.102.2
 A=wardmote-$V-x86_64-linux
 U=https://github.com/tickernelz/wardmote-releases/releases/download/v$V
 curl -fLO $U/$A.tar.gz -fLO $U/$A.tar.gz.sha256 -fLO $U/SHA256SUMS
