@@ -59,7 +59,7 @@ The way back to the Node version is `wardmote switch --back`. Do not use `wardmo
 Each Rust [release](https://github.com/tickernelz/wardmote-releases/releases) has one archive per platform:
 
 ```sh
-V=2027.102.4
+V=2027.102.5
 A=wardmote-$V-x86_64-linux
 U=https://github.com/tickernelz/wardmote-releases/releases/download/v$V
 curl -fLO $U/$A.tar.gz -fLO $U/$A.tar.gz.sha256 -fLO $U/SHA256SUMS
