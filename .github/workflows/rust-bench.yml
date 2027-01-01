@@ -26,7 +26,7 @@ on:
         type: string
         default: ""
       baseline:
-        description: Optional full baseline SHA for paired batch preview or runner ACP benchmarks
+        description: Optional full baseline SHA for the paired batch preview benchmark
         required: false
         type: string
         default: ""
@@ -146,8 +146,6 @@ jobs:
           case "$PACKAGE/$TARGET/$FILTER" in
             wm-edge/privileged_batch_queries/benchmark_batch_preview_adds_only_target_reads)
               probes=(crates/wm-edge/tests/privileged_batch_queries.rs) ;;
-            wardmote-runner-core/lib/benchmark_acp)
-              probes=(packages/wardmote-runner/runner/crates/runner-core/src/acpx_runtime/{dispatch,load}_bench.rs) ;;
             *) exit 1 ;;
           esac
           for probe in "${probes[@]}"; do
@@ -232,37 +230,4 @@ jobs:
           elif status != "0" or errors or "panicked at" in text or large != small or text.count("test result: ok. 1 passed; 0 failed;") != 2:
               sys.exit("Revision failed the batch preview query guard")
           PY
-          done
-      - name: Measure ACP dispatch and record loading on the same runner
-        if: ${{ inputs.baseline && inputs.package == 'wardmote-runner-core' }}
-        run: |
-          grep -m1 '^model name' /proc/cpuinfo
-          manifest=packages/wardmote-runner/runner/Cargo.toml
-          for side in baseline revision; do
-            source="$GITHUB_WORKSPACE"
-            if [ "$side" = baseline ]; then source="$RUNNER_TEMP/baseline"; fi
-            cd "$source"
-            echo "Measuring $side at $(git rev-parse HEAD)"
-            binary=$(cargo test --manifest-path "$manifest" --locked --release -p wardmote-runner-core --lib \
-              --no-run --message-format=json-render-diagnostics |
-              jq -ser '[.[] | select(.reason == "compiler-artifact" and .profile.test and .executable != null) | .executable] | select(length == 1) | .[0]')
-            test -x "$binary"
-            cd packages/wardmote-runner/runner/crates/runner-core
-            for operation in dispatch load; do
-              name=$("$binary" --ignored --list | sed -n "s/^\\(.*::benchmark_acp_$operation\\): test$/\\1/p")
-              [[ "$name" =~ ^[a-zA-Z0-9_:]+$ ]]
-              log="$RUNNER_TEMP/$side-$operation.log"
-              (
-                ulimit -v 4194304
-                timeout 120s /usr/bin/time -f "$side $operation wall_s=%e peak_kib=%M timeout_s=120 virtual_limit_kib=4194304" \
-                  "$binary" --ignored --exact "$name" --nocapture --test-threads=1
-              ) 2>&1 | tee "$log"
-              grep -Fq 'test result: ok. 1 passed; 0 failed;' "$log"
-              grep -Eo "PERF acp_$operation input=[^ ]+ iterations=[1-9][0-9]* elapsed_us=[1-9][0-9]*$" "$log" |
-                cut -d' ' -f1-4 > "$log.input"
-              test "$(wc -l < "$log.input")" -eq 1
-              if [ "$side" = revision ]; then
-                cmp "$RUNNER_TEMP/baseline-$operation.log.input" "$log.input"
-              fi
-            done
           done

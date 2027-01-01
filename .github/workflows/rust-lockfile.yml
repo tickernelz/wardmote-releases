@@ -75,23 +75,15 @@ jobs:
           rustup toolchain install "$toolchain" --profile minimal
           rustup default "$toolchain"
           rustup show active-toolchain
-      - name: Resolve each workspace against its committed lockfile
+      - name: Resolve the workspace against its committed lockfile
         run: |
-          status=0
-          for lock in Cargo.lock packages/wardmote-runner/runner/Cargo.lock; do
-            before="$RUNNER_TEMP/committed/$lock"
-            mkdir -p "$(dirname "$before")"
-            cp "$lock" "$before"
-            cargo metadata --format-version 1 --manifest-path "$(dirname "$lock")/Cargo.toml" >/dev/null
-            node .github/scripts/cargo-lock-delta.mjs "$lock" "$before" "$lock" || status=1
-          done
-          exit "$status"
+          cp Cargo.lock "$RUNNER_TEMP/committed-Cargo.lock"
+          cargo metadata --format-version 1 >/dev/null
+          node .github/scripts/cargo-lock-delta.mjs Cargo.lock "$RUNNER_TEMP/committed-Cargo.lock" Cargo.lock
       - name: Upload the resolved lockfiles
         uses: actions/upload-artifact@v7
         with:
           name: cargo-lock
-          path: |
-            Cargo.lock
-            packages/wardmote-runner/runner/Cargo.lock
+          path: Cargo.lock
           if-no-files-found: error
           retention-days: 7
