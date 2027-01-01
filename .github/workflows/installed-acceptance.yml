@@ -419,7 +419,7 @@ jobs:
           {
             echo "### Installed acceptance, row $ROW"
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARCHIVE_RUN" --jq '"Archive of: " + .display_title'
-            sed 's/^/sha256 /' "$RUNNER_TEMP"/native/*.sha256
+            find "$RUNNER_TEMP/native" -name '*.tar.gz.sha256' -exec sed 's/^/sha256 /' {} +
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Install the archive as a new user and prove the row
         env:
@@ -427,7 +427,8 @@ jobs:
           ROW: ${{ matrix.row }}
           CI_SEALED_STEP: Install the archive as a new user and prove the row
         run: |
-          archive="$(ls "$RUNNER_TEMP"/native/*.tar.gz)"
+          # A Rust CI run has the archive at the top of the artifact, a Native release run in a folder of its own.
+          archive="$(find "$RUNNER_TEMP/native" -name '*.tar.gz')"
           bash scripts/installed-acceptance/run.sh --archive "$archive" --row "$ROW" --out "$RUNNER_TEMP/evidence"
       - name: Summarize the row
         if: ${{ !cancelled() }}
