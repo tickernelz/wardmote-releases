@@ -719,7 +719,7 @@ jobs:
       - name: Print what a publication would do
         env:
           CI_SEALED_STEP: Print what a publication would do
-        run: node scripts/npm-release.mjs publish --dir "$RUNNER_TEMP/npm"
+        run: node scripts/npm-release.mjs publish --dir "$RUNNER_TEMP/npm" --latest true
       - name: Seal what a stopped step left
         if: always()
         shell: bash
@@ -824,7 +824,7 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           CI_SEALED_STEP: Publish on npm
-        run: node scripts/npm-release.mjs publish --dir "$RUNNER_TEMP/npm" --publish true
+        run: node scripts/npm-release.mjs publish --dir "$RUNNER_TEMP/npm" --publish true --latest true
       - name: Create the release
         env:
           RELEASE_TAG: ${{ inputs.tag }}
@@ -834,7 +834,7 @@ jobs:
           cd "$RUNNER_TEMP/assets/native-release"
           cat ./*.tar.gz.sha256 > SHA256SUMS
           sha256sum -c SHA256SUMS
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TAG" --latest=false \
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TAG" --latest \
             --notes-file "$GITHUB_WORKSPACE/releases/$RELEASE_TAG.md" \
             ./*.tar.gz ./*.tar.gz.sha256 SHA256SUMS
       - name: Seal what a stopped step left
