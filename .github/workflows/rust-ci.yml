@@ -376,6 +376,7 @@ jobs:
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "0"
           SOURCE_FETCH_TAGS: "false"
+          CI_TOOLS_SHA: e3cad8c9dbef4f1076b30365080d61e7e8ff8d17
           CI_SEALED_STEP: Check out the source
           CI_SEALED_OPEN_OUTPUTS: base jobs ui_matrix
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
@@ -412,6 +413,9 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
+          git cat-file -e "$CI_TOOLS_SHA^{commit}" 2>/dev/null || fetch --no-tags --depth=1 origin "$CI_TOOLS_SHA"
+          mkdir -p "$RUNNER_TEMP/ci-tools"
+          git archive "$CI_TOOLS_SHA" .github/scripts | tar -x -C "$RUNNER_TEMP/ci-tools"
       - name: Resolve the main commit this commit contains
         id: base
         env:
@@ -433,7 +437,9 @@ jobs:
           CI_SEALED_STEP: Select the jobs and tests the change can reach
           CI_SEALED_OPEN_OUTPUTS: base jobs ui_matrix
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
-        run: node .github/scripts/rust-ci-plan.mjs "$SINCE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          cp -r "$RUNNER_TEMP/ci-tools/.github/scripts/." .github/scripts/
+          node .github/scripts/rust-ci-plan.mjs "$SINCE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Spread every Rust test over the test jobs
         id: full
         if: ${{ inputs.lane != 'affected' }}
@@ -443,7 +449,9 @@ jobs:
           CI_SEALED_STEP: Spread every Rust test over the test jobs
           CI_SEALED_OPEN_OUTPUTS: base jobs ui_matrix
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
-        run: node .github/scripts/rust-ci-plan.mjs "$WHOLE" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          cp -r "$RUNNER_TEMP/ci-tools/.github/scripts/." .github/scripts/
+          node .github/scripts/rust-ci-plan.mjs "$WHOLE" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Seal what a stopped step left
         if: always()
         shell: bash
@@ -2920,6 +2928,7 @@ jobs:
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "1"
           SOURCE_FETCH_TAGS: "false"
+          CI_TOOLS_SHA: e3cad8c9dbef4f1076b30365080d61e7e8ff8d17
           CI_SEALED_STEP: Check out the source
         run: |
           if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
@@ -2954,6 +2963,9 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
+          git cat-file -e "$CI_TOOLS_SHA^{commit}" 2>/dev/null || fetch --no-tags --depth=1 origin "$CI_TOOLS_SHA"
+          mkdir -p "$RUNNER_TEMP/ci-tools"
+          git archive "$CI_TOOLS_SHA" .github/scripts | tar -x -C "$RUNNER_TEMP/ci-tools"
       - name: Pin source timestamps
         env:
           CI_SEALED_STEP: Pin source timestamps
@@ -3038,7 +3050,7 @@ jobs:
           CI_SEALED_STEP: Build the third-party crates for the cache
         run: |
           rm -rf target
-          python3 .github/scripts/rust-ci-deps.py dev --target-dir target
+          python3 "$RUNNER_TEMP/ci-tools/.github/scripts/rust-ci-deps.py" dev --target-dir target
       - name: Save the third-party crates
         if: ${{ !cancelled() && steps.cargo-deps.outcome == 'success' }}
         uses: actions/cache/save@v6
@@ -3264,6 +3276,7 @@ jobs:
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "1"
           SOURCE_FETCH_TAGS: "false"
+          CI_TOOLS_SHA: e3cad8c9dbef4f1076b30365080d61e7e8ff8d17
           CI_SEALED_STEP: Check out the source
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
         run: |
@@ -3299,6 +3312,9 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
+          git cat-file -e "$CI_TOOLS_SHA^{commit}" 2>/dev/null || fetch --no-tags --depth=1 origin "$CI_TOOLS_SHA"
+          mkdir -p "$RUNNER_TEMP/ci-tools"
+          git archive "$CI_TOOLS_SHA" .github/scripts | tar -x -C "$RUNNER_TEMP/ci-tools"
       - name: Pin source timestamps
         env:
           CI_SEALED_STEP: Pin source timestamps
@@ -3480,7 +3496,7 @@ jobs:
           CI_SEALED_STEP: Run the workspace tests
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
         run: |
-          python3 .github/scripts/cargo-workspace-test-report.py --manifest Cargo.toml --cargo-arg=--no-default-features --jobs 4 \
+          python3 "$RUNNER_TEMP/ci-tools/.github/scripts/cargo-workspace-test-report.py" --manifest Cargo.toml --cargo-arg=--no-default-features --jobs 4 \
             --select "$RUST_TEST_SELECT" --deadline "$RUST_TESTS_DEADLINE" --out ".ci-handoff/cargo-workspace-$RUST_TEST_PART/cargo-test.json"
       - name: Hand the raw test report to the report job (seal)
         if: ${{ always() }}
@@ -3701,6 +3717,7 @@ jobs:
     needs:
       - plan
       - fmt
+      - ui-build
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -3814,6 +3831,30 @@ jobs:
           printf '%s\n' "$pg_bin" >> "$GITHUB_PATH"
           "$pg_bin/initdb" --version
           "$pg_bin/postgres" --version
+      - name: Download the board UI distribution
+        uses: actions/download-artifact@v7
+        with:
+          name: ui-dist
+          path: ${{ runner.temp }}/sealed-downloads/1
+      - name: Download the board UI distribution (open)
+        shell: bash
+        env:
+          CI_SEALED_STEP: Download the board UI distribution (open)
+          CI_SEALED_FROM: ${{ runner.temp }}/sealed-downloads/1
+          CI_SEALED_INTO: ui/dist
+          CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
+        run: ci-sealed --unseal-artifact
+      - name: Verify the board UI distribution
+        env:
+          SOURCE_SHA: ${{ inputs.sha }}
+          CI_SEALED_STEP: Verify the board UI distribution
+        run: |
+          if ! test -s ui/dist/index.html; then
+            echo "the board UI distribution for $SOURCE_SHA was not downloaded" >&2
+            exit 1
+          fi
+          test -s ui/dist/share.html
+          find ui/dist -exec touch -h -t 200001010000 {} +
       - name: Name the system the cached crates belong to
         env:
           CI_SEALED_STEP: Name the system the cached crates belong to
@@ -3843,24 +3884,28 @@ jobs:
             exit 1
           fi
           git worktree add --detach "$PREDECESSOR_CHECKOUT" "$PREDECESSOR_SHA"
-      - name: Install and build the predecessor checkout
-        env:
-          PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
-          CI_SEALED_STEP: Install and build the predecessor checkout
-        run: |
-          cd "$PREDECESSOR_CHECKOUT" || exit 1
-          NODE_ENV=development pnpm install --frozen-lockfile --prod=false --ignore-scripts
-          pnpm run preflight:workspace-links
-          pnpm --filter '@tickernelz/wardmote-server...' --filter '@tickernelz/wardmote-ui...' --filter '!@tickernelz/wardmote-runner' --workspace-concurrency=1 -r build
-          cp -rT ui/dist server/ui-dist
-          git reset --hard
-      - name: Build the native binary against the predecessor board bundle
+      - name: Build the Node version and the native binary at the same time
         id: predecessor-build
         env:
           PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
           CARGO_PROFILE_DEV_OPT_LEVEL: "1"
-          CI_SEALED_STEP: Build the native binary against the predecessor board bundle
-        run: WARDMOTE_UI_DIST="$PREDECESSOR_CHECKOUT/server/ui-dist" cargo build --workspace --bins --locked --offline --no-default-features
+          CI_SEALED_STEP: Build the Node version and the native binary at the same time
+        run: |
+          (
+            set -e
+            cd "$PREDECESSOR_CHECKOUT"
+            NODE_ENV=development pnpm install --frozen-lockfile --prod=false --ignore-scripts
+            pnpm run preflight:workspace-links
+            pnpm --filter '@tickernelz/wardmote-server...' --filter '@tickernelz/wardmote-ui...' --filter '!@tickernelz/wardmote-runner' --workspace-concurrency=1 -r build
+            cp -rT ui/dist server/ui-dist
+            git reset --hard
+          ) > "$RUNNER_TEMP/predecessor-build.log" 2>&1 &
+          predecessor=$!
+          cargo build --workspace --bins --locked --offline --no-default-features
+          if ! wait "$predecessor"; then
+            cat "$RUNNER_TEMP/predecessor-build.log" >&2
+            exit 1
+          fi
       - name: Prepare the report directory
         env:
           CI_SEALED_STEP: Prepare the report directory
@@ -4339,6 +4384,7 @@ jobs:
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "1"
           SOURCE_FETCH_TAGS: "false"
+          CI_TOOLS_SHA: e3cad8c9dbef4f1076b30365080d61e7e8ff8d17
           CI_SEALED_STEP: Check out the source
         run: |
           if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
@@ -4373,6 +4419,9 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
+          git cat-file -e "$CI_TOOLS_SHA^{commit}" 2>/dev/null || fetch --no-tags --depth=1 origin "$CI_TOOLS_SHA"
+          mkdir -p "$RUNNER_TEMP/ci-tools"
+          git archive "$CI_TOOLS_SHA" .github/scripts | tar -x -C "$RUNNER_TEMP/ci-tools"
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
@@ -4540,7 +4589,7 @@ jobs:
           CI_SEALED_STEP: Build the third-party crates for the cache
         run: |
           rm -rf native-target
-          python3 .github/scripts/rust-ci-deps.py release --target-dir native-target
+          python3 "$RUNNER_TEMP/ci-tools/.github/scripts/rust-ci-deps.py" release --target-dir native-target
       - name: Save the third-party crates
         if: ${{ !cancelled() && steps.cargo-deps.outcome == 'success' }}
         uses: actions/cache/save@v6
