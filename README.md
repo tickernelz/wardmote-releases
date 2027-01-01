@@ -62,7 +62,7 @@ Do not use `wardmote update --rollback` after a move from the Node version. It s
 Each Rust [release](https://github.com/tickernelz/wardmote-releases/releases) has one archive per platform:
 
 ```sh
-V=2027.101.0
+V=2027.101.1
 A=wardmote-$V-x86_64-linux
 U=https://github.com/tickernelz/wardmote-releases/releases/download/v$V
 curl -fLO $U/$A.tar.gz -fLO $U/$A.tar.gz.sha256 -fLO $U/SHA256SUMS
