@@ -41,6 +41,11 @@ on:
         required: false
         type: string
         default: always
+      move:
+        description: read by the full lane only; always runs the job Move from the Node version; auto runs it only when the change since base reaches the code it proves. public-ci.sh sends auto unless --release is given, and a release needs a run with the job
+        required: false
+        type: string
+        default: always
 permissions:
   contents: read
 concurrency:
@@ -62,7 +67,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       base: ${{ steps.base.outputs.base }}
-      jobs: ${{ steps.affected.outputs.jobs || '[]' }}
+      jobs: ${{ steps.affected.outputs.jobs || steps.full.outputs.jobs || '[]' }}
       packages: ${{ steps.affected.outputs.packages }}
       matrix: ${{ steps.affected.outputs.matrix || steps.full.outputs.matrix }}
       ui_matrix: ${{ steps.affected.outputs.ui_matrix }}
@@ -440,10 +445,11 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: stable
           WHOLE: ${{ inputs.lane == 'fast' && '--units' || '--full' }}
+          MOVE_SINCE: ${{ inputs.lane == 'full' && inputs.move == 'auto' && steps.base.outputs.base || '' }}
           CI_SEALED_STEP: Spread every Rust test over the test jobs
           CI_SEALED_OPEN_OUTPUTS: base jobs ui_matrix
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
-        run: node .github/scripts/rust-ci-plan.mjs "$WHOLE" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: node .github/scripts/rust-ci-plan.mjs "$WHOLE" ${MOVE_SINCE:+"$MOVE_SINCE"} | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Seal what a stopped step left
         if: always()
         shell: bash
@@ -3696,7 +3702,7 @@ jobs:
           retention-days: 14
   migration-proof:
     name: Move from the Node version
-    if: ${{ inputs.lane == 'full' || contains(fromJSON(needs.plan.outputs.jobs), 'migration-proof') }}
+    if: ${{ (inputs.lane == 'full' && (inputs.move != 'auto' || inputs.base == '')) || contains(fromJSON(needs.plan.outputs.jobs), 'migration-proof') }}
     needs:
       - plan
       - fmt
