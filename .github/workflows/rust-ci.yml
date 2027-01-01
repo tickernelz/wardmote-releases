@@ -377,6 +377,7 @@ jobs:
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "0"
           SOURCE_FETCH_TAGS: "false"
+          CI_TOOLS_SHA: 5e964ee0ab15ac33455448b653c9dba622a4f74b
           CI_SEALED_STEP: Check out the source
           CI_SEALED_OPEN_OUTPUTS: base jobs ui_matrix
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
@@ -413,6 +414,9 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
+          git cat-file -e "$CI_TOOLS_SHA^{commit}" 2>/dev/null || fetch --no-tags --depth=1 origin "$CI_TOOLS_SHA"
+          mkdir -p "$RUNNER_TEMP/ci-tools"
+          git archive "$CI_TOOLS_SHA" .github/scripts | tar -x -C "$RUNNER_TEMP/ci-tools"
       - name: Resolve the main commit this commit contains
         id: base
         env:
@@ -434,7 +438,9 @@ jobs:
           CI_SEALED_STEP: Select the jobs and tests the change can reach
           CI_SEALED_OPEN_OUTPUTS: base jobs ui_matrix
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
-        run: node .github/scripts/rust-ci-plan.mjs "$SINCE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          cp -r "$RUNNER_TEMP/ci-tools/.github/scripts/." .github/scripts/
+          node .github/scripts/rust-ci-plan.mjs "$SINCE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Spread every Rust test over the test jobs
         id: full
         if: ${{ inputs.lane == 'full' }}
@@ -443,7 +449,9 @@ jobs:
           CI_SEALED_STEP: Spread every Rust test over the test jobs
           CI_SEALED_OPEN_OUTPUTS: base jobs ui_matrix
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
-        run: node .github/scripts/rust-ci-plan.mjs --full | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          cp -r "$RUNNER_TEMP/ci-tools/.github/scripts/." .github/scripts/
+          node .github/scripts/rust-ci-plan.mjs --full | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Seal what a stopped step left
         if: always()
         shell: bash
@@ -2910,7 +2918,7 @@ jobs:
     permissions:
       contents: read
       actions: write
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - *step-shell
       - name: Check out the source
@@ -2920,6 +2928,7 @@ jobs:
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "1"
           SOURCE_FETCH_TAGS: "false"
+          CI_TOOLS_SHA: 5e964ee0ab15ac33455448b653c9dba622a4f74b
           CI_SEALED_STEP: Check out the source
         run: |
           if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
@@ -2954,6 +2963,9 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
+          git cat-file -e "$CI_TOOLS_SHA^{commit}" 2>/dev/null || fetch --no-tags --depth=1 origin "$CI_TOOLS_SHA"
+          mkdir -p "$RUNNER_TEMP/ci-tools"
+          git archive "$CI_TOOLS_SHA" .github/scripts | tar -x -C "$RUNNER_TEMP/ci-tools"
       - name: Pin source timestamps
         env:
           CI_SEALED_STEP: Pin source timestamps
@@ -2999,7 +3011,11 @@ jobs:
           fi
           test -s ui/dist/share.html
           find ui/dist -exec touch -h -t 200001010000 {} +
-      - name: Restore the Cargo cache
+      - name: Name the system the cached crates belong to
+        env:
+          CI_SEALED_STEP: Name the system the cached crates belong to
+        run: . /etc/os-release && echo "CACHE_SYSTEM=$ID-$VERSION_ID" >> "$GITHUB_ENV"
+      - name: Restore the third-party crates
         id: cargo-cache
         uses: actions/cache/restore@v6
         with:
@@ -3008,49 +3024,35 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-check-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ inputs.sha }}
-          restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-check-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-            rust-ci-v3-${{ runner.os }}-main-check-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-      - name: Align restored target timestamps
-        env:
-          CI_SEALED_STEP: Align restored target timestamps
-        run: bash .github/scripts/rust-ci-invalidate-fallback.sh
+          key: rust-deps-v1-${{ env.CACHE_SYSTEM }}-dev-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'rust-toolchain.toml') }}
+          restore-keys: rust-deps-v1-${{ env.CACHE_SYSTEM }}-dev-
       - name: Fetch locked crates
         env:
           CI_SEALED_STEP: Fetch locked crates
         run: cargo fetch --locked
-      - name: Check the workspace
-        id: cargo-check
-        if: ${{ inputs.lane != 'affected' }}
-        env:
-          CI_SEALED_STEP: Check the workspace
-        run: cargo check --workspace --all-targets --keep-going --locked --offline --no-default-features
       - name: Run clippy when the pinned toolchain provides it
         id: cargo-clippy
         env:
           SCOPE: ${{ needs.plan.outputs.packages || '--workspace' }}
-          LANE: ${{ inputs.lane }}
           CI_SEALED_STEP: Run clippy when the pinned toolchain provides it
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
         run: |
           read -ra scope <<< "$SCOPE"
           if cargo clippy --version >/dev/null 2>&1; then
             cargo clippy "${scope[@]}" --all-targets --keep-going --locked --offline --no-default-features
-          elif [ "$LANE" = affected ]; then
-            cargo check "${scope[@]}" --all-targets --keep-going --locked --offline --no-default-features
           else
-            printf 'clippy is unavailable on the pinned toolchain; skipping\n'
+            cargo check "${scope[@]}" --all-targets --keep-going --locked --offline --no-default-features
           fi
-      - name: Record cached source revision
-        if: ${{ success() && inputs.lane == 'full' && steps.cargo-cache.outputs.cache-hit != 'true' && inputs.ref == 'main' }}
+      - name: Build the third-party crates for the cache
+        if: ${{ !cancelled() && steps.cargo-cache.outputs.cache-hit != 'true' && steps.cargo-cache.outcome == 'success' }}
+        id: cargo-deps
         env:
-          CI_SEALED_STEP: Record cached source revision
+          CI_SEALED_STEP: Build the third-party crates for the cache
         run: |
-          mkdir -p target
-          git rev-parse HEAD > target/.rust-ci-source-sha
-      - name: Save the Cargo cache
-        if: ${{ success() && inputs.lane == 'full' && steps.cargo-cache.outputs.cache-hit != 'true' && inputs.ref == 'main' }}
+          rm -rf target
+          python3 "$RUNNER_TEMP/ci-tools/.github/scripts/rust-ci-deps.py" dev --target-dir target
+      - name: Save the third-party crates
+        if: ${{ !cancelled() && steps.cargo-deps.outcome == 'success' }}
         uses: actions/cache/save@v6
         with:
           path: |
@@ -3059,13 +3061,13 @@ jobs:
             ~/.cargo/git/db
             target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
-      - name: Prune older Cargo caches
-        if: ${{ success() && inputs.lane == 'full' && steps.cargo-cache.outputs.cache-hit != 'true' && inputs.ref == 'main' }}
+      - name: Prune older third-party crates
+        if: ${{ !cancelled() && steps.cargo-deps.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          CACHE_PREFIX: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-check-
-          CI_SEALED_STEP: Prune older Cargo caches
-        run: bash .github/scripts/rust-ci-prune-caches.sh keep 1
+          CACHE_PREFIX: rust-deps-v1-${{ env.CACHE_SYSTEM }}-dev-
+          CI_SEALED_STEP: Prune older third-party crates
+        run: bash .github/scripts/rust-ci-prune-caches.sh keep 2
       - name: Seal what a stopped step left
         if: always()
         shell: bash
@@ -3089,7 +3091,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: write
     timeout-minutes: 30
     env:
       CARGO_PROFILE_DEV_OPT_LEVEL: "1"
@@ -3180,7 +3181,11 @@ jobs:
           fi
           test -s ui/dist/share.html
           find ui/dist -exec touch -h -t 200001010000 {} +
-      - name: Restore the Cargo cache
+      - name: Name the system the cached crates belong to
+        env:
+          CI_SEALED_STEP: Name the system the cached crates belong to
+        run: . /etc/os-release && echo "CACHE_SYSTEM=$ID-$VERSION_ID" >> "$GITHUB_ENV"
+      - name: Restore the third-party crates
         id: cargo-cache
         uses: actions/cache/restore@v6
         with:
@@ -3189,14 +3194,8 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ inputs.sha }}
-          restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-            rust-ci-v3-${{ runner.os }}-main-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-      - name: Align restored target timestamps
-        env:
-          CI_SEALED_STEP: Align restored target timestamps
-        run: bash .github/scripts/rust-ci-invalidate-fallback.sh
+          key: rust-deps-v1-${{ env.CACHE_SYSTEM }}-dev-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'rust-toolchain.toml') }}
+          restore-keys: rust-deps-v1-${{ env.CACHE_SYSTEM }}-dev-
       - name: Fetch locked crates
         env:
           CI_SEALED_STEP: Fetch locked crates
@@ -3225,30 +3224,6 @@ jobs:
           retention-days: 1
           overwrite: true
           compression-level: 0
-      - name: Record cached source revision
-        if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && inputs.ref == 'main' }}
-        env:
-          CI_SEALED_STEP: Record cached source revision
-        run: |
-          mkdir -p target
-          git rev-parse HEAD > target/.rust-ci-source-sha
-      - name: Save the Cargo cache
-        if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && inputs.ref == 'main' }}
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
-      - name: Prune older Cargo caches
-        if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && inputs.ref == 'main' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CACHE_PREFIX: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-
-          CI_SEALED_STEP: Prune older Cargo caches
-        run: bash .github/scripts/rust-ci-prune-caches.sh keep 1
       - name: Seal what a stopped step left
         if: always()
         shell: bash
@@ -3301,6 +3276,7 @@ jobs:
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "1"
           SOURCE_FETCH_TAGS: "false"
+          CI_TOOLS_SHA: 5e964ee0ab15ac33455448b653c9dba622a4f74b
           CI_SEALED_STEP: Check out the source
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
         run: |
@@ -3336,6 +3312,9 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
+          git cat-file -e "$CI_TOOLS_SHA^{commit}" 2>/dev/null || fetch --no-tags --depth=1 origin "$CI_TOOLS_SHA"
+          mkdir -p "$RUNNER_TEMP/ci-tools"
+          git archive "$CI_TOOLS_SHA" .github/scripts | tar -x -C "$RUNNER_TEMP/ci-tools"
       - name: Pin source timestamps
         env:
           CI_SEALED_STEP: Pin source timestamps
@@ -3471,6 +3450,22 @@ jobs:
           mkdir -p .cargo
           printf '%s\n' '[profile.dev.package."*"]' 'opt-level = 1' '[profile.test.package."*"]' 'opt-level = 1' > .cargo/config.toml
           cat .cargo/config.toml
+      - name: Name the system the cached crates belong to
+        env:
+          CI_SEALED_STEP: Name the system the cached crates belong to
+          CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
+        run: . /etc/os-release && echo "CACHE_SYSTEM=$ID-$VERSION_ID" >> "$GITHUB_ENV"
+      - name: Restore the third-party crates
+        id: cargo-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: rust-deps-v1-${{ env.CACHE_SYSTEM }}-dev-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'rust-toolchain.toml') }}
+          restore-keys: rust-deps-v1-${{ env.CACHE_SYSTEM }}-dev-
       - name: Fetch locked crates
         env:
           CI_SEALED_STEP: Fetch locked crates
@@ -3501,7 +3496,7 @@ jobs:
           CI_SEALED_STEP: Run the workspace tests
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
         run: |
-          python3 .github/scripts/cargo-workspace-test-report.py --manifest Cargo.toml --cargo-arg=--no-default-features --jobs 4 \
+          python3 "$RUNNER_TEMP/ci-tools/.github/scripts/cargo-workspace-test-report.py" --manifest Cargo.toml --cargo-arg=--no-default-features --jobs 4 \
             --select "$RUST_TEST_SELECT" --deadline "$RUST_TESTS_DEADLINE" --out ".ci-handoff/cargo-workspace-$RUST_TEST_PART/cargo-test.json"
       - name: Hand the raw test report to the report job (seal)
         if: ${{ always() }}
@@ -3721,12 +3716,10 @@ jobs:
     if: ${{ inputs.lane == 'full' || contains(fromJSON(needs.plan.outputs.jobs), 'migration-proof') }}
     needs:
       - plan
-      - build
       - fmt
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: write
     timeout-minutes: 120
     env:
       PREDECESSOR_SHA: 164fa9e25aa53ffd942196c3717fb6dbd1b3230e
@@ -3837,7 +3830,11 @@ jobs:
           printf '%s\n' "$pg_bin" >> "$GITHUB_PATH"
           "$pg_bin/initdb" --version
           "$pg_bin/postgres" --version
-      - name: Restore the Cargo cache
+      - name: Name the system the cached crates belong to
+        env:
+          CI_SEALED_STEP: Name the system the cached crates belong to
+        run: . /etc/os-release && echo "CACHE_SYSTEM=$ID-$VERSION_ID" >> "$GITHUB_ENV"
+      - name: Restore the third-party crates
         id: cargo-cache
         uses: actions/cache/restore@v6
         with:
@@ -3846,15 +3843,8 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-predecessor-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ inputs.sha }}
-          restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-predecessor-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-            rust-ci-v3-${{ runner.os }}-main-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-      - name: Align restored target timestamps
-        env:
-          CI_SEALED_STEP: Align restored target timestamps
-        run: bash .github/scripts/rust-ci-invalidate-fallback.sh
+          key: rust-deps-v1-${{ env.CACHE_SYSTEM }}-dev-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'rust-toolchain.toml') }}
+          restore-keys: rust-deps-v1-${{ env.CACHE_SYSTEM }}-dev-
       - name: Fetch locked crates
         env:
           CI_SEALED_STEP: Fetch locked crates
@@ -3886,10 +3876,7 @@ jobs:
             ${{ runner.temp }}/predecessor/ui/dist
             ${{ runner.temp }}/predecessor/packages/*/dist
             ${{ runner.temp }}/predecessor/packages/*/*/dist
-          key: rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-predecessor-tree-164fa9e25aa53ffd942196c3717fb6dbd1b3230e-v1
-          restore-keys: |
-            rust-ci-v2-${{ runner.os }}-${{ inputs.ref }}-predecessor-tree-164fa9e25aa53ffd942196c3717fb6dbd1b3230e-
-            rust-ci-v2-${{ runner.os }}-main-predecessor-tree-164fa9e25aa53ffd942196c3717fb6dbd1b3230e-
+          key: rust-ci-v2-${{ runner.os }}-rust-predecessor-tree-164fa9e25aa53ffd942196c3717fb6dbd1b3230e-v1
       - name: Install and build the predecessor checkout
         if: steps.predecessor-cache.outputs.cache-hit != 'true'
         env:
@@ -3967,32 +3954,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
           compression-level: 0
-      - name: Record cached source revision
-        if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && inputs.ref == 'main' }}
-        env:
-          CI_SEALED_STEP: Record cached source revision
-        run: |
-          mkdir -p target
-          git rev-parse HEAD > target/.rust-ci-source-sha
-      - name: Save the Cargo cache
-        if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && inputs.ref == 'main' }}
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
-      - name: Prune older Cargo caches
-        if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && inputs.ref == 'main' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CACHE_PREFIX: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-predecessor-bins-opt1-
-          CI_SEALED_STEP: Prune older Cargo caches
-        run: bash .github/scripts/rust-ci-prune-caches.sh keep 1
       - name: Save the predecessor build cache
-        if: ${{ success() && steps.predecessor-cache.outputs.cache-hit != 'true' && inputs.ref == 'main' }}
+        if: ${{ success() && steps.predecessor-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: |
@@ -4179,8 +4142,12 @@ jobs:
         run: |
           test -s ui/dist/index.html
           test -s ui/dist/share.html
-      - name: Restore the native Cargo cache
-        id: native-cache
+      - name: Name the system the cached crates belong to
+        env:
+          CI_SEALED_STEP: Name the system the cached crates belong to
+        run: . /etc/os-release && echo "CACHE_SYSTEM=$ID-$VERSION_ID" >> "$GITHUB_ENV"
+      - name: Restore the third-party crates
+        id: cargo-cache
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -4188,10 +4155,8 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             native-target
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-native-glibc2.39-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ inputs.sha }}
-          restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-native-glibc2.39-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-            rust-ci-v3-${{ runner.os }}-main-native-glibc2.39-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: rust-deps-v1-${{ env.CACHE_SYSTEM }}-release-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'rust-toolchain.toml') }}
+          restore-keys: rust-deps-v1-${{ env.CACHE_SYSTEM }}-release-
       - name: Build the native release archive
         env:
           SOURCE_SHA: ${{ inputs.sha }}
@@ -4268,23 +4233,6 @@ jobs:
           retention-days: 14
           overwrite: true
           compression-level: 0
-      - name: Save the native Cargo cache
-        if: ${{ success() && steps.native-cache.outputs.cache-hit != 'true' && inputs.ref == 'main' }}
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            native-target
-          key: ${{ steps.native-cache.outputs.cache-primary-key }}
-      - name: Prune older native Cargo caches
-        if: ${{ success() && steps.native-cache.outputs.cache-hit != 'true' && inputs.ref == 'main' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CACHE_PREFIX: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-native-glibc2.39-
-          CI_SEALED_STEP: Prune older native Cargo caches
-        run: bash .github/scripts/rust-ci-prune-caches.sh keep 1
       - name: Seal what a stopped step left
         if: always()
         shell: bash
@@ -4429,7 +4377,10 @@ jobs:
     needs:
       - plan
       - ui-build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write
     timeout-minutes: 90
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/native-target
@@ -4442,6 +4393,7 @@ jobs:
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "1"
           SOURCE_FETCH_TAGS: "false"
+          CI_TOOLS_SHA: 5e964ee0ab15ac33455448b653c9dba622a4f74b
           CI_SEALED_STEP: Check out the source
         run: |
           if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
@@ -4476,6 +4428,9 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
+          git cat-file -e "$CI_TOOLS_SHA^{commit}" 2>/dev/null || fetch --no-tags --depth=1 origin "$CI_TOOLS_SHA"
+          mkdir -p "$RUNNER_TEMP/ci-tools"
+          git archive "$CI_TOOLS_SHA" .github/scripts | tar -x -C "$RUNNER_TEMP/ci-tools"
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
@@ -4583,7 +4538,12 @@ jobs:
         run: |
           test -s ui/dist/index.html
           test -s ui/dist/share.html
-      - name: Restore the native Cargo cache
+      - name: Name the system the cached crates belong to
+        env:
+          CI_SEALED_STEP: Name the system the cached crates belong to
+        run: . /etc/os-release && echo "CACHE_SYSTEM=$ID-$VERSION_ID" >> "$GITHUB_ENV"
+      - name: Restore the third-party crates
+        id: cargo-cache
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -4591,10 +4551,16 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             native-target
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-native-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ inputs.sha }}
-          restore-keys: |
-            rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-native-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-            rust-ci-v3-${{ runner.os }}-main-native-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: rust-deps-v1-${{ env.CACHE_SYSTEM }}-release-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'rust-toolchain.toml') }}
+          restore-keys: rust-deps-v1-${{ env.CACHE_SYSTEM }}-release-
+      - name: Compile the workspace crates unoptimized
+        env:
+          CI_SEALED_STEP: Compile the workspace crates unoptimized
+        run: |
+          for crate in crates/*/; do
+            printf '[profile.release.package.%s]\nopt-level = 0\n' "$(basename "$crate")"
+          done >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
+          cat "${CARGO_HOME:-$HOME/.cargo}/config.toml"
       - name: Build the launcher that performs the install
         env:
           SOURCE_SHA: ${{ inputs.sha }}
@@ -4625,6 +4591,31 @@ jobs:
             cat "$RUNNER_TEMP/git-report.txt" 2>/dev/null || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Build the third-party crates for the cache
+        if: ${{ !cancelled() && steps.cargo-cache.outputs.cache-hit != 'true' && steps.cargo-cache.outcome == 'success' }}
+        id: cargo-deps
+        env:
+          CI_SEALED_STEP: Build the third-party crates for the cache
+        run: |
+          rm -rf native-target
+          python3 "$RUNNER_TEMP/ci-tools/.github/scripts/rust-ci-deps.py" release --target-dir native-target
+      - name: Save the third-party crates
+        if: ${{ !cancelled() && steps.cargo-deps.outcome == 'success' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            native-target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+      - name: Prune older third-party crates
+        if: ${{ !cancelled() && steps.cargo-deps.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: rust-deps-v1-${{ env.CACHE_SYSTEM }}-release-
+          CI_SEALED_STEP: Prune older third-party crates
+        run: bash .github/scripts/rust-ci-prune-caches.sh keep 2
       - name: Seal what a stopped step left
         if: always()
         shell: bash
