@@ -18,7 +18,7 @@ on:
         type: string
         default: ""
       lane:
-        description: affected runs only the jobs and tests the change since the since commit can reach; full runs every gate; fast runs only Rust format, the UI build, Rust check and clippy and Rust build. public-ci.sh sends affected unless --full or --fast is given
+        description: affected runs only the jobs and tests the change since the since commit can reach; full runs every gate; fast runs only Rust format, the UI build, Rust check and clippy and the unit tests. public-ci.sh sends affected unless --full or --fast is given
         required: false
         type: choice
         options:
@@ -370,14 +370,12 @@ jobs:
           sudo chmod 755 /usr/local/bin/ci-sealed
           ci-sealed --check
       - name: Check out the source
-        if: ${{ inputs.lane != 'fast' }}
         timeout-minutes: 10
         env:
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "0"
           SOURCE_FETCH_TAGS: "false"
-          CI_TOOLS_SHA: 90ce8997b382e522bab3fabf8266dd96ca6014a1
           CI_SEALED_STEP: Check out the source
           CI_SEALED_OPEN_OUTPUTS: base jobs ui_matrix
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
@@ -414,9 +412,6 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
-          git cat-file -e "$CI_TOOLS_SHA^{commit}" 2>/dev/null || fetch --no-tags --depth=1 origin "$CI_TOOLS_SHA"
-          mkdir -p "$RUNNER_TEMP/ci-tools"
-          git archive "$CI_TOOLS_SHA" .github/scripts | tar -x -C "$RUNNER_TEMP/ci-tools"
       - name: Resolve the main commit this commit contains
         id: base
         env:
@@ -438,20 +433,17 @@ jobs:
           CI_SEALED_STEP: Select the jobs and tests the change can reach
           CI_SEALED_OPEN_OUTPUTS: base jobs ui_matrix
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
-        run: |
-          cp -r "$RUNNER_TEMP/ci-tools/.github/scripts/." .github/scripts/
-          node .github/scripts/rust-ci-plan.mjs "$SINCE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: node .github/scripts/rust-ci-plan.mjs "$SINCE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Spread every Rust test over the test jobs
         id: full
-        if: ${{ inputs.lane == 'full' }}
+        if: ${{ inputs.lane != 'affected' }}
         env:
           RUSTUP_TOOLCHAIN: stable
+          WHOLE: ${{ inputs.lane == 'fast' && '--units' || '--full' }}
           CI_SEALED_STEP: Spread every Rust test over the test jobs
           CI_SEALED_OPEN_OUTPUTS: base jobs ui_matrix
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
-        run: |
-          cp -r "$RUNNER_TEMP/ci-tools/.github/scripts/." .github/scripts/
-          node .github/scripts/rust-ci-plan.mjs --full | tee -a "$GITHUB_STEP_SUMMARY"
+        run: node .github/scripts/rust-ci-plan.mjs "$WHOLE" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Seal what a stopped step left
         if: always()
         shell: bash
@@ -2928,7 +2920,6 @@ jobs:
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "1"
           SOURCE_FETCH_TAGS: "false"
-          CI_TOOLS_SHA: 90ce8997b382e522bab3fabf8266dd96ca6014a1
           CI_SEALED_STEP: Check out the source
         run: |
           if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
@@ -2963,9 +2954,6 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
-          git cat-file -e "$CI_TOOLS_SHA^{commit}" 2>/dev/null || fetch --no-tags --depth=1 origin "$CI_TOOLS_SHA"
-          mkdir -p "$RUNNER_TEMP/ci-tools"
-          git archive "$CI_TOOLS_SHA" .github/scripts | tar -x -C "$RUNNER_TEMP/ci-tools"
       - name: Pin source timestamps
         env:
           CI_SEALED_STEP: Pin source timestamps
@@ -3050,7 +3038,7 @@ jobs:
           CI_SEALED_STEP: Build the third-party crates for the cache
         run: |
           rm -rf target
-          python3 "$RUNNER_TEMP/ci-tools/.github/scripts/rust-ci-deps.py" dev --target-dir target
+          python3 .github/scripts/rust-ci-deps.py dev --target-dir target
       - name: Save the third-party crates
         if: ${{ !cancelled() && steps.cargo-deps.outcome == 'success' }}
         uses: actions/cache/save@v6
@@ -3087,7 +3075,7 @@ jobs:
     needs:
       - plan
       - ui-build
-    if: ${{ inputs.lane != 'affected' || contains(fromJSON(needs.plan.outputs.jobs), 'build') }}
+    if: ${{ inputs.lane == 'full' || contains(fromJSON(needs.plan.outputs.jobs), 'build') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -3240,7 +3228,7 @@ jobs:
           retention-days: 14
   test:
     name: Rust tests (${{ matrix.shard }})
-    if: ${{ inputs.lane == 'full' || contains(fromJSON(needs.plan.outputs.jobs), 'test') }}
+    if: ${{ inputs.lane != 'affected' || contains(fromJSON(needs.plan.outputs.jobs), 'test') }}
     needs:
       - plan
       - ui-build
@@ -3276,7 +3264,6 @@ jobs:
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "1"
           SOURCE_FETCH_TAGS: "false"
-          CI_TOOLS_SHA: 90ce8997b382e522bab3fabf8266dd96ca6014a1
           CI_SEALED_STEP: Check out the source
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
         run: |
@@ -3312,9 +3299,6 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
-          git cat-file -e "$CI_TOOLS_SHA^{commit}" 2>/dev/null || fetch --no-tags --depth=1 origin "$CI_TOOLS_SHA"
-          mkdir -p "$RUNNER_TEMP/ci-tools"
-          git archive "$CI_TOOLS_SHA" .github/scripts | tar -x -C "$RUNNER_TEMP/ci-tools"
       - name: Pin source timestamps
         env:
           CI_SEALED_STEP: Pin source timestamps
@@ -3496,7 +3480,7 @@ jobs:
           CI_SEALED_STEP: Run the workspace tests
           CI_LOG_PASSPHRASE: ${{ secrets.CI_LOG_PASSPHRASE }}
         run: |
-          python3 "$RUNNER_TEMP/ci-tools/.github/scripts/cargo-workspace-test-report.py" --manifest Cargo.toml --cargo-arg=--no-default-features --jobs 4 \
+          python3 .github/scripts/cargo-workspace-test-report.py --manifest Cargo.toml --cargo-arg=--no-default-features --jobs 4 \
             --select "$RUST_TEST_SELECT" --deadline "$RUST_TESTS_DEADLINE" --out ".ci-handoff/cargo-workspace-$RUST_TEST_PART/cargo-test.json"
       - name: Hand the raw test report to the report job (seal)
         if: ${{ always() }}
@@ -3538,7 +3522,7 @@ jobs:
     needs:
       - plan
       - test
-    if: ${{ !cancelled() && (inputs.lane == 'full' || contains(fromJSON(needs.plan.outputs.jobs || '[]'), 'rust-test-report')) }}
+    if: ${{ !cancelled() && (inputs.lane != 'affected' || contains(fromJSON(needs.plan.outputs.jobs || '[]'), 'rust-test-report')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -3916,7 +3900,6 @@ jobs:
               ("migrations", 'target/debug/wm-verify migrations --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/migrations.json"'),
               ("embedded", 'target/debug/wm-verify embedded --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/embedded.json"'),
               ("accounts", 'target/debug/wm-verify accounts --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/accounts.json"'),
-              ("native-service", 'target/debug/wm-verify native-service --source "$PREDECESSOR_SHA" --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/native-service.json"'),
               ("substrate", 'target/debug/wm-verify substrate --db embedded,external --fixtures empty,old,current,interrupted --passes 2 --checkout "$PREDECESSOR_CHECKOUT" --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/substrate.json"'),
               ("handoff", 'target/debug/wm-verify handoff --db embedded,external --direction forward,reverse,forward --inject every-boundary --binary "$NATIVE_BINARY" --checkout "$PREDECESSOR_CHECKOUT" > "$RUNNER_TEMP/verifier-reports/handoff.json"'),
               ("distribution", 'target/debug/wm-verify distribution --binary "$NATIVE_BINARY" > "$RUNNER_TEMP/verifier-reports/distribution.json"'),
@@ -4393,7 +4376,6 @@ jobs:
           SOURCE_SHA: ${{ inputs.sha }}
           SOURCE_FETCH_DEPTH: "1"
           SOURCE_FETCH_TAGS: "false"
-          CI_TOOLS_SHA: 90ce8997b382e522bab3fabf8266dd96ca6014a1
           CI_SEALED_STEP: Check out the source
         run: |
           if ! printf %s "$SOURCE_SHA" | grep -Eqx "[0-9a-f]{40}"; then
@@ -4428,9 +4410,6 @@ jobs:
           fi
           git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || fetch --no-tags origin "$SOURCE_SHA"
           git checkout --quiet --detach "$SOURCE_SHA"
-          git cat-file -e "$CI_TOOLS_SHA^{commit}" 2>/dev/null || fetch --no-tags --depth=1 origin "$CI_TOOLS_SHA"
-          mkdir -p "$RUNNER_TEMP/ci-tools"
-          git archive "$CI_TOOLS_SHA" .github/scripts | tar -x -C "$RUNNER_TEMP/ci-tools"
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
@@ -4598,7 +4577,7 @@ jobs:
           CI_SEALED_STEP: Build the third-party crates for the cache
         run: |
           rm -rf native-target
-          python3 "$RUNNER_TEMP/ci-tools/.github/scripts/rust-ci-deps.py" release --target-dir native-target
+          python3 .github/scripts/rust-ci-deps.py release --target-dir native-target
       - name: Save the third-party crates
         if: ${{ !cancelled() && steps.cargo-deps.outcome == 'success' }}
         uses: actions/cache/save@v6

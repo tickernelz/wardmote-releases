@@ -416,8 +416,6 @@ jobs:
 
             packages/*/*/node_modules
 
-            packages/plugins/*/*/node_modules
-
             '
           key: modules-${{ runner.os }}-${{ steps.store.outputs.arch }}-node26-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**', '**/package.json', '.github/actions/setup-workspace/action.yml') }}
       - name: Restore pnpm store
@@ -462,29 +460,21 @@ jobs:
           find ui/dist -exec touch -h -t 200001010000 {} +
 
           '
-      - name: Restore the Cargo cache
+      - name: Name the system the cached crates belong to
+        env:
+          CI_SEALED_STEP: Name the system the cached crates belong to
+        run: . /etc/os-release && echo "CACHE_SYSTEM=$ID-$VERSION_ID" >> "$GITHUB_ENV"
+      - name: Restore the third-party crates
         id: cargo-cache
         uses: actions/cache/restore@v6
         with:
-          path: '~/.cargo/registry/index
-
+          path: |
+            ~/.cargo/registry/index
             ~/.cargo/registry/cache
-
             ~/.cargo/git/db
-
             target
-
-            '
-          key: rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ inputs.sha }}
-          restore-keys: 'rust-ci-v3-${{ runner.os }}-${{ inputs.ref }}-bins-opt1-${{ hashFiles(''Cargo.lock'', ''rust-toolchain.toml'') }}
-
-            rust-ci-v3-${{ runner.os }}-main-bins-opt1-${{ hashFiles(''Cargo.lock'', ''rust-toolchain.toml'') }}
-
-            '
-      - name: Align restored target timestamps
-        env:
-          CI_SEALED_STEP: Align restored target timestamps
-        run: bash .github/scripts/rust-ci-invalidate-fallback.sh
+          key: rust-deps-v1-${{ env.CACHE_SYSTEM }}-dev-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'rust-toolchain.toml') }}
+          restore-keys: rust-deps-v1-${{ env.CACHE_SYSTEM }}-dev-
       - name: Fetch locked crates
         env:
           CI_SEALED_STEP: Fetch locked crates
