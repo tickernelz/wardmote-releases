@@ -53,8 +53,9 @@ npx @tickernelz/wardmote@rust switch
 ```sh
 wardmote update                # backup, new version, restart
 wardmote update --check        # only look
-wardmote update --rollback     # back to the program from before
 ```
+
+Do not use `wardmote update --rollback` after a move from the Node version. It starts the Node version without handing your data over; the way back to Node is `wardmote switch --back`.
 
 ## Install from the archive and check it
 
