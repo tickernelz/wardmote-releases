@@ -3843,26 +3843,7 @@ jobs:
             exit 1
           fi
           git worktree add --detach "$PREDECESSOR_CHECKOUT" "$PREDECESSOR_SHA"
-      - name: Restore the predecessor build cache
-        id: predecessor-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ${{ runner.temp }}/predecessor/node_modules
-            ${{ runner.temp }}/predecessor/cli/node_modules
-            ${{ runner.temp }}/predecessor/server/node_modules
-            ${{ runner.temp }}/predecessor/ui/node_modules
-            ${{ runner.temp }}/predecessor/packages/*/node_modules
-            ${{ runner.temp }}/predecessor/packages/*/*/node_modules
-            ${{ runner.temp }}/predecessor/packages/plugins/*/*/node_modules
-            ${{ runner.temp }}/predecessor/server/dist
-            ${{ runner.temp }}/predecessor/server/ui-dist
-            ${{ runner.temp }}/predecessor/ui/dist
-            ${{ runner.temp }}/predecessor/packages/*/dist
-            ${{ runner.temp }}/predecessor/packages/*/*/dist
-          key: rust-ci-v2-${{ runner.os }}-rust-predecessor-tree-164fa9e25aa53ffd942196c3717fb6dbd1b3230e-v1
       - name: Install and build the predecessor checkout
-        if: steps.predecessor-cache.outputs.cache-hit != 'true'
         env:
           PREDECESSOR_CHECKOUT: ${{ runner.temp }}/predecessor
           CI_SEALED_STEP: Install and build the predecessor checkout
@@ -3937,24 +3918,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
           compression-level: 0
-      - name: Save the predecessor build cache
-        if: ${{ success() && steps.predecessor-cache.outputs.cache-hit != 'true' && inputs.ref == 'main' }}
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ${{ runner.temp }}/predecessor/node_modules
-            ${{ runner.temp }}/predecessor/cli/node_modules
-            ${{ runner.temp }}/predecessor/server/node_modules
-            ${{ runner.temp }}/predecessor/ui/node_modules
-            ${{ runner.temp }}/predecessor/packages/*/node_modules
-            ${{ runner.temp }}/predecessor/packages/*/*/node_modules
-            ${{ runner.temp }}/predecessor/packages/plugins/*/*/node_modules
-            ${{ runner.temp }}/predecessor/server/dist
-            ${{ runner.temp }}/predecessor/server/ui-dist
-            ${{ runner.temp }}/predecessor/ui/dist
-            ${{ runner.temp }}/predecessor/packages/*/dist
-            ${{ runner.temp }}/predecessor/packages/*/*/dist
-          key: ${{ steps.predecessor-cache.outputs.cache-primary-key }}
       - name: Seal what a stopped step left
         if: always()
         shell: bash
